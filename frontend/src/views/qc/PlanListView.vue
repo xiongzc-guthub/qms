@@ -25,56 +25,58 @@
       </div>
     </div>
 
-    <!-- 数据表格 -->
-    <el-table
-      v-loading="loading"
-      :data="rows"
-      class="qms-table"
-      border
-      stripe
-      height="calc(100vh - 260px)"
-    >
+    <!-- 数据表格：外层 flex 容器决定高度，表格自适应撑满，不再写死 calc(100vh-260px) -->
+    <div class="qms-page__body">
+      <el-table
+        v-loading="loading"
+        :data="rows"
+        class="qms-table"
+        border
+        stripe
+        height="100%"
+      >
       <el-table-column prop="plan_no" label="方案编号" width="150" />
-      <el-table-column prop="name" label="方案名称" min-width="200" show-overflow-tooltip />
-      <el-table-column prop="category_name" label="方案分类" width="110" />
-      <el-table-column label="检验方式" min-width="180">
-        <template #default="{ row }">
-          <el-tag
-            v-for="m in row.method_names"
-            :key="m"
-            size="small"
-            type="info"
-            class="qms-tag-gap"
-          >
-            {{ m }}
-          </el-tag>
+        <el-table-column prop="name" label="方案名称" min-width="200" show-overflow-tooltip />
+        <el-table-column prop="category_name" label="方案分类" width="110" />
+        <el-table-column label="检验方式" min-width="180">
+          <template #default="{ row }">
+            <el-tag
+              v-for="m in row.method_names"
+              :key="m"
+              size="small"
+              type="info"
+              class="qms-tag-gap"
+            >
+              {{ m }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="item_count" label="检验项目" width="90" align="center" />
+        <el-table-column label="序列号" width="80" align="center">
+          <template #default="{ row }">{{ row.need_serial ? '必填' : '不填' }}</template>
+        </el-table-column>
+        <el-table-column label="状态" width="90" align="center">
+          <template #default="{ row }">
+            <el-tag :type="statusTagType(row.status)" size="small">{{ row.status_label }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="created_by_name" label="创建人" width="90" />
+        <el-table-column label="操作" width="190" fixed="right">
+          <template #default="{ row }">
+            <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
+            <el-button link type="primary" @click="toggle(row)">
+              {{ row.status === 'ENABLED' ? '停用' : '启用' }}
+            </el-button>
+            <el-button link type="danger" @click="remove(row)">删除</el-button>
+          </template>
+        </el-table-column>
+        <template #empty>
+          <div style="padding: 24px 0; color: #989898">暂无数据，点击右上角「新增方案」开始配置</div>
         </template>
-      </el-table-column>
-      <el-table-column prop="item_count" label="检验项目" width="90" align="center" />
-      <el-table-column label="序列号" width="80" align="center">
-        <template #default="{ row }">{{ row.need_serial ? '必填' : '不填' }}</template>
-      </el-table-column>
-      <el-table-column label="状态" width="90" align="center">
-        <template #default="{ row }">
-          <el-tag :type="statusTagType(row.status)" size="small">{{ row.status_label }}</el-tag>
-        </template>
-      </el-table-column>
-      <el-table-column prop="created_by_name" label="创建人" width="90" />
-      <el-table-column label="操作" width="190" fixed="right">
-        <template #default="{ row }">
-          <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
-          <el-button link type="primary" @click="toggle(row)">
-            {{ row.status === 'ENABLED' ? '停用' : '启用' }}
-          </el-button>
-          <el-button link type="danger" @click="remove(row)">删除</el-button>
-        </template>
-      </el-table-column>
-      <template #empty>
-        <div style="padding: 24px 0; color: #989898">暂无数据，点击右上角「新增方案」开始配置</div>
-      </template>
-    </el-table>
+      </el-table>
+    </div>
 
-    <!-- 分页 -->
+    <!-- 分页：贴卡片底部，48px 高 -->
     <div class="qms-pager">
       <el-pagination
         v-model:current-page="query.page"
@@ -83,7 +85,7 @@
         :page-sizes="[20, 30, 50, 100]"
         layout="total, sizes, prev, pager, next, jumper"
         @current-change="load"
-        @size-change="load"
+        @size-change="onSizeChange"
       />
     </div>
 
@@ -242,6 +244,7 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { unwrapDetail } from '@/api/request'
 import {
   METHOD_OPTIONS,
   STANDARD_OPTIONS,
@@ -333,6 +336,12 @@ function resetQuery() {
   search()
 }
 
+/** 改每页条数后回到第 1 页，否则停在第 N 页会出现空白列表 */
+function onSizeChange() {
+  query.page = 1
+  load()
+}
+
 async function openCreate() {
   Object.assign(form, emptyPlan())
   const tpl = await getTriggerTemplate()
@@ -343,20 +352,26 @@ async function openCreate() {
 }
 
 async function openEdit(row: QcPlan) {
-  const res = await getPlan(row.id!)
-  Object.assign(form, res.data)
-  form.methods = res.data.methods.length ? res.data.methods : emptyPlan().methods
-  form.items = res.data.items
-  if (!Object.keys(form.trigger_config || {}).length) {
-    const tpl = await getTriggerTemplate()
-    form.trigger_config = { ...tpl.data.config }
+  // 详情接口直接返回方案对象本身（没有 code/msg/data 信封），用 unwrapDetail 统一取值，
+  // 直接写 res.data 会取到 undefined，弹窗永远打不开（点了像没反应）。
+  try {
+    const detail = unwrapDetail<QcPlan>(await getPlan(row.id!))
+    Object.assign(form, detail)
+    form.methods = detail.methods?.length ? detail.methods : emptyPlan().methods
+    form.items = detail.items || []
+    if (!Object.keys(form.trigger_config || {}).length) {
+      const tpl = await getTriggerTemplate()
+      form.trigger_config = { ...tpl.data.config }
+    }
+    if (!Object.keys(triggerLabels.value).length) {
+      const tpl = await getTriggerTemplate()
+      triggerLabels.value = tpl.data.labels
+    }
+    guideFileName.value = detail.guide_file_url ? '已上传' : '未上传'
+    dialogVisible.value = true
+  } catch (e) {
+    ElMessage.error('读取方案详情失败，请确认后端已启动')
   }
-  if (!Object.keys(triggerLabels.value).length) {
-    const tpl = await getTriggerTemplate()
-    triggerLabels.value = tpl.data.labels
-  }
-  guideFileName.value = res.data.guide_file_url ? '已上传' : '未上传'
-  dialogVisible.value = true
 }
 
 function addMethod() {

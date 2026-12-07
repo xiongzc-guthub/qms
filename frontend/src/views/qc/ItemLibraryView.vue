@@ -43,14 +43,15 @@
       </div>
     </div>
 
-    <!-- 数据表格：单栏，不设左侧分类树 -->
-    <el-table
+    <!-- 数据表格：单栏，不设左侧分类树；高度由外层 flex 决定，自适应撑满 -->
+    <div class="qms-page__body">
+      <el-table
       v-loading="loading"
       :data="rows"
       class="qms-table"
       border
       stripe
-      height="calc(100vh - 260px)"
+      height="100%"
     >
       <el-table-column prop="code" label="项目编码" width="130" />
       <el-table-column prop="name" label="检验项目" min-width="130" show-overflow-tooltip />
@@ -102,9 +103,10 @@
           暂无检验项目，点击右上角「新增检验项目」开始维护
         </div>
       </template>
-    </el-table>
+      </el-table>
+    </div>
 
-    <!-- 分页 -->
+    <!-- 分页：贴卡片底部 -->
     <div class="qms-pager">
       <el-pagination
         v-model:current-page="query.page"
@@ -113,7 +115,7 @@
         :page-sizes="[20, 30, 50, 100]"
         layout="total, sizes, prev, pager, next, jumper"
         @current-change="load"
-        @size-change="load"
+        @size-change="onSizeChange"
       />
     </div>
 
@@ -262,6 +264,7 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { unwrapDetail } from '@/api/request'
 import {
   STATUS_OPTIONS,
   VALUE_TYPE_OPTIONS,
@@ -380,6 +383,12 @@ function search() {
   load()
 }
 
+/** 改每页条数后回到第 1 页，避免停在高页码时列表空白 */
+function onSizeChange() {
+  query.page = 1
+  load()
+}
+
 function resetQuery() {
   query.keyword = ''
   query.category = ''
@@ -418,8 +427,9 @@ async function regenCode() {
 
 async function openEdit(row: QcItemLibrary) {
   try {
-    const res = await getQcItem(row.id!)
-    Object.assign(form, emptyItem(), res.data)
+    // 详情接口返回裸实体，用 unwrapDetail 兼容有无 data 信封两种形状
+    const detail = unwrapDetail<QcItemLibrary>(await getQcItem(row.id!))
+    Object.assign(form, emptyItem(), detail)
     dialogVisible.value = true
   } catch {
     ElMessage.error('加载详情失败')

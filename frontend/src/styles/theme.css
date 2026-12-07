@@ -94,6 +94,9 @@ body {
 .qms-table.el-table .cell {
   padding: 0;
   line-height: 18px;
+  /* 34px 紧凑行高只够一行，长内容用省略号，避免「系统管理员」被折成两行把行撑高 */
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 .qms-table.el-table tr:nth-child(2n) td.el-table__cell {
   background: #fcfcfd;

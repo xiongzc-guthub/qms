@@ -35,3 +35,18 @@ request.interceptors.response.use(
 )
 
 export default request
+
+/**
+ * 详情接口的数据形状不统一：列表接口都包了一层 {code,msg,data}，
+ * 但 /qc/plans/{id}/、/md/materials/{id}/ 这类详情接口直接返回实体本身。
+ * 直接写 res.data 会拿到 undefined，表现为「点编辑没有任何反应」。
+ * 这里统一取一次实体：有 data 信封就拆开，没有就当实体自己。
+ */
+export function unwrapDetail<T>(res: unknown): T {
+  const maybe = res as { data?: T } | T | null | undefined
+  if (maybe && typeof maybe === 'object' && 'data' in (maybe as object)) {
+    const inner = (maybe as { data?: T }).data
+    if (inner !== undefined && inner !== null) return inner
+  }
+  return res as T
+}

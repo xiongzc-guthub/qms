@@ -51,7 +51,7 @@
       </div>
 
       <div class="qms-split__main">
-        <el-table v-loading="loading" :data="rows" class="qms-table" border stripe height="calc(100vh - 250px)">
+        <el-table v-loading="loading" :data="rows" class="qms-table" border stripe height="100%">
           <el-table-column prop="code" label="物料编码" width="130" />
           <el-table-column prop="name" label="物料名称" min-width="170" show-overflow-tooltip />
           <el-table-column prop="material_type_label" label="类型" width="90" />
@@ -95,7 +95,7 @@
             :page-sizes="[20, 30, 50, 100]"
             layout="total, sizes, prev, pager, next, jumper"
             @current-change="load"
-            @size-change="load"
+            @size-change="onSizeChange"
           />
         </div>
       </div>
@@ -264,6 +264,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { unwrapDetail } from '@/api/request'
 import {
   MATERIAL_TYPE_OPTIONS,
   STATUS_OPTIONS,
@@ -370,6 +371,12 @@ function search() {
   load()
 }
 
+/** 改每页条数后回到第 1 页，避免停在高页码时列表空白 */
+function onSizeChange() {
+  query.page = 1
+  load()
+}
+
 function resetQuery() {
   query.keyword = ''
   query.material_type = ''
@@ -426,9 +433,14 @@ async function onTypeChange(val: string) {
 }
 
 async function openEdit(row: Material) {
-  const res = await getMaterial(row.id!)
-  Object.assign(form, res.data)
-  dialogVisible.value = true
+  try {
+    // 详情接口返回裸实体，用 unwrapDetail 兼容有无 data 信封两种形状
+    const detail = unwrapDetail<Material>(await getMaterial(row.id!))
+    Object.assign(form, detail)
+    dialogVisible.value = true
+  } catch {
+    ElMessage.error('读取详情失败')
+  }
 }
 
 async function save() {
@@ -548,7 +560,8 @@ onMounted(async () => {
 .qms-split {
   display: flex;
   gap: 12px;
-  align-items: flex-start;
+  align-items: stretch;
+  min-height: 0;
 }
 .qms-split__aside {
   width: 220px;

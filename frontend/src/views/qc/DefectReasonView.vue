@@ -71,7 +71,7 @@
           class="qms-table"
           border
           stripe
-          height="calc(100vh - 250px)"
+          height="100%"
         >
           <el-table-column prop="code" label="缺陷编码" width="110" />
           <el-table-column prop="name" label="缺陷名称" min-width="150" show-overflow-tooltip />
@@ -125,7 +125,7 @@
             :page-sizes="[20, 30, 50, 100]"
             layout="total, sizes, prev, pager, next, jumper"
             @current-change="load"
-            @size-change="load"
+            @size-change="onSizeChange"
           />
         </div>
       </div>
@@ -300,6 +300,7 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { unwrapDetail } from '@/api/request'
 import {
   ACTIVE_OPTIONS,
   SEVERITY_OPTIONS,
@@ -406,6 +407,12 @@ function search() {
   load()
 }
 
+/** 改每页条数后回到第 1 页，避免停在高页码时列表空白 */
+function onSizeChange() {
+  query.page = 1
+  load()
+}
+
 function resetQuery() {
   query.keyword = ''
   query.severity = ''
@@ -461,8 +468,9 @@ async function regenCode() {
 
 async function openEdit(row: DefectReason) {
   try {
-    const res = await getReason(row.id!)
-    Object.assign(form, res.data)
+    // 详情接口返回裸实体，用 unwrapDetail 兼容有无 data 信封两种形状
+    const detail = unwrapDetail<DefectReason>(await getReason(row.id!))
+    Object.assign(form, detail)
     dialogVisible.value = true
   } catch {
     ElMessage.error('读取详情失败')
@@ -628,7 +636,8 @@ onMounted(async () => {
 .qms-split {
   display: flex;
   gap: 12px;
-  align-items: flex-start;
+  align-items: stretch;
+  min-height: 0;
 }
 .qms-split__aside {
   width: 220px;
@@ -687,10 +696,5 @@ onMounted(async () => {
   flex-wrap: wrap;
   gap: 0;
   margin-bottom: 8px;
-}
-.qms-pager {
-  display: flex;
-  justify-content: flex-end;
-  padding: 10px 0 14px;
 }
 </style>
