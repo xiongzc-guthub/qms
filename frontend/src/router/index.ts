@@ -32,6 +32,13 @@ const router = createRouter({
           meta: { title: '质检方案' },
         },
         {
+          // 物料主数据
+          path: 'md/material',
+          name: 'md-material',
+          component: () => import('@/views/md/MaterialListView.vue'),
+          meta: { title: '产品信息定义' },
+        },
+        {
           // W1 阶段所有业务菜单都指向占位页，W2 起逐个替换为真实页面
           path: ':pathMatch(.*)*',
           name: 'placeholder',
