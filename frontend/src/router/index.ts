@@ -39,6 +39,20 @@ const router = createRouter({
           meta: { title: '产品信息定义' },
         },
         {
+          // 缺陷原因库
+          path: 'qc/defect-reason',
+          name: 'qc-defect-reason',
+          component: () => import('@/views/qc/DefectReasonView.vue'),
+          meta: { title: '缺陷原因维护' },
+        },
+        {
+          // 检验项目库
+          path: 'qc/item-library',
+          name: 'qc-item-library',
+          component: () => import('@/views/qc/ItemLibraryView.vue'),
+          meta: { title: '检验项目库' },
+        },
+        {
           // W1 阶段所有业务菜单都指向占位页，W2 起逐个替换为真实页面
           path: ':pathMatch(.*)*',
           name: 'placeholder',

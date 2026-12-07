@@ -27,6 +27,7 @@ INSTALLED_APPS = [
     "apps.qc_plan",
     "apps.qc_order",
     "apps.qc_defect",
+    "apps.qc_item",
     "apps.qc_scrap",
     "apps.qc_problem",
     "apps.qc_audit",
