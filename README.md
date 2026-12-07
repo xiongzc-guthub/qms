@@ -17,7 +17,7 @@
 | 组件 | 版本 | 说明 |
 |---|---|---|
 | Python | 3.12（最低 3.10） | 当前开发机为 3.14，能跑但不在 Django 5.2 官方支持矩阵内 |
-| PostgreSQL | 16 | 正式数据库。没装时可先用 SQLite 冒烟 |
+| PostgreSQL | 16 | 本机已装便携版，见 2.2；端口 5433（5432 被 Docker 占用） |
 | Node.js | 20 LTS 或以上 | 前端构建 |
 | Redis | 8.x | W7 联调周才真正需要，本地可先用 Celery eager 模式 |
 
@@ -25,7 +25,22 @@
 
 ## 2 后端启动
 
-### 2.1 SQLite 冒烟（不装 PostgreSQL 也能跑）
+### 2.1 本机 PostgreSQL 位置与启停
+
+本机装的是 PostgreSQL 16 便携版，不注册系统服务，也不占默认端口。
+
+| 项 | 路径或命令 |
+|---|---|
+| 程序目录 | `C:\Users\zhicheng_xiong\pgsql16` |
+| 数据目录 | `C:\Users\zhicheng_xiong\pgdata16` |
+| 端口 | 5433 |
+| 启动 | 双击 `C:\Users\zhicheng_xiong\pgsql16\start-pg.cmd` |
+| 停止 | 双击 `C:\Users\zhicheng_xiong\pgsql16\stop-pg.cmd` |
+| 命令行连接 | `C:\Users\zhicheng_xiong\pgsql16\bin\psql.exe -h 127.0.0.1 -p 5433 -U qms -d qms` |
+
+数据库与账号已建好：数据库 `qms`，用户 `qms`，密码见项目根目录 `.env`（该文件不进代码库）。
+
+### 2.2 SQLite 冒烟（不想启动 PostgreSQL 时用）
 
 ```powershell
 cd qms
@@ -38,17 +53,19 @@ python manage.py init_demo
 python manage.py runserver 127.0.0.1:8000
 ```
 
-### 2.2 PostgreSQL 正式
+### 2.3 PostgreSQL 正式（本机默认姿势）
+
+先确认 PostgreSQL 已启动（见 2.1），然后：
 
 ```powershell
-copy .env.example .env
-# 编辑 .env：QMS_DB=postgres，填写 QMS_DB_NAME / QMS_DB_USER / QMS_DB_PASSWORD
+cd qms
+.venv\Scripts\activate
 python manage.py migrate
 python manage.py init_demo
 python manage.py runserver 127.0.0.1:8000
 ```
 
-数据库初始化 SQL（在 psql 里执行一次）：
+连接参数从 `.env` 读取，无需手工指定。若要新建库：
 
 ```sql
 CREATE USER qms WITH PASSWORD '自行设置';
@@ -124,6 +141,8 @@ qms/
 | `You don't have permission to access that port` | 端口被占用（本机 8000 被 Docker Desktop 占） | 换端口，如 8033，并设 `QMS_API_TARGET` |
 | 登录一直失败，Network 里请求返回非 200 | 本机系统代理拦截 localhost | 关闭代理，或给浏览器加 `--no-proxy-server` |
 | `Error loading psycopg2 or psycopg module` | 没装 psycopg 却走了 PostgreSQL 分支 | 装依赖，或设 `QMS_DB=sqlite` |
+| 连接数据库报 Connection refused | PostgreSQL 没启动 | 双击 `C:\Users\zhicheng_xiong\pgsql16\start-pg.cmd` |
+| 端口 5432 连不上 | 5432 被 Docker 占用，与 PostgreSQL 无关 | 改用 5433，`.env` 已配好 |
 | npm 装完 vite 起不来，提示 esbuild 二进制缺失 | npm 11 默认不执行依赖 install 脚本 | `npm install-scripts approve esbuild` 后 `npm rebuild esbuild` |
 | 构建报 `Access is denied`（esbuild 临时文件） | 系统 TEMP 不可写 | 把 `TEMP`/`TMP` 指向工程内目录 |
 | 表格样式不生效 | 选择器写了后代选择器 | 见 `src/styles/theme.css` 注释，必须是 `.qms-table.el-table` 复合选择器 |
