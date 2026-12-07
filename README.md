@@ -40,20 +40,32 @@
 
 数据库与账号已建好：数据库 `qms`，用户 `qms`，密码见项目根目录 `.env`（该文件不进代码库）。
 
-### 2.2 SQLite 冒烟（不想启动 PostgreSQL 时用）
+### 2.2 关于 SQLite（已废弃，不要再使用）
+
+2026-12-07 起移除了 `QMS_DB=sqlite` 开关，工程只连 PostgreSQL。
+
+原因：那个开关会静默连到工程根目录的 `db.sqlite3`。该文件是 W1 阶段做冒烟测试留下的空库，里面没有 W2 之后的任何表。一旦误用它启动，界面能打开但列表全是空的，看起来像代码坏了，实际是连错了库。原 `db.sqlite3` 已删除。
+
+判断当前连的是哪个库，执行：
+
+```powershell
+.venv\Scripts\python.exe -c "import os,django;os.environ.setdefault('DJANGO_SETTINGS_MODULE','config.settings.dev');django.setup();from django.conf import settings;print(settings.DATABASES['default']['ENGINE'])"
+```
+
+输出 `django.db.backends.postgresql` 才是正确状态。
+
+### 2.3 首次安装依赖并从零建库
 
 ```powershell
 cd qms
 python -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt
-$env:QMS_DB="sqlite"
-python manage.py migrate
-python manage.py init_demo
-python manage.py runserver 127.0.0.1:8000
+copy .env.example .env
+# 编辑 .env：填写 QMS_SECRET_KEY 与 QMS_DB_PASSWORD
 ```
 
-### 2.3 PostgreSQL 正式（本机默认姿势）
+### 2.4 启动后端
 
 先确认 PostgreSQL 已启动（见 2.1），然后：
 
@@ -62,17 +74,17 @@ cd qms
 .venv\Scripts\activate
 python manage.py migrate
 python manage.py init_demo
-python manage.py runserver 127.0.0.1:8000
+python manage.py runserver 127.0.0.1:8033
 ```
 
-连接参数从 `.env` 读取，无需手工指定。若要新建库：
+连接参数从 `.env` 读取，无需手工指定。端口用 8033，因为本机 8000 被 Docker 占用。若要新建库：
 
 ```sql
 CREATE USER qms WITH PASSWORD '自行设置';
 CREATE DATABASE qms OWNER qms ENCODING 'UTF8';
 ```
 
-### 2.3 默认账号
+### 2.5 默认账号
 
 `init_demo` 会创建 `admin / Admin@123456`，并在 admin 后台拥有超级权限。上线前必须改密码。
 
