@@ -32,16 +32,23 @@ plan_no_validator = RegexValidator(
 class PlanCategory(models.Model):
     """方案分类。用于给质检方案分组，例如「原料类」「过程类」「出货类」。"""
 
-    name = models.CharField("分类名称", max_length=64, unique=True)
-    code = models.CharField("分类编码", max_length=32, blank=True)
-    sort = models.IntegerField("排序", default=0)
-    is_active = models.BooleanField("是否启用", default=True)
-    created_at = models.DateTimeField("创建时间", auto_now_add=True)
+    name = models.CharField(
+        "分类名称", max_length=64, unique=True,
+        help_text="如 原料检、过程检、出货检",
+    )
+    code = models.CharField(
+        "分类编码", max_length=32, blank=True,
+        help_text="程序内识别用的短编码，可空",
+    )
+    sort = models.IntegerField("排序", default=0, help_text="数字越小越靠前")
+    is_active = models.BooleanField("是否启用", default=True, help_text="停用后新建方案时不可选")
+    created_at = models.DateTimeField("创建时间", auto_now_add=True, help_text="记录创建时刻")
 
     class Meta:
         verbose_name = "方案分类"
         verbose_name_plural = "方案分类"
         ordering = ["sort", "id"]
+        db_table_comment = "质检方案分类表。用于把方案按业务场景分组"
 
     def __str__(self):
         return self.name
@@ -51,21 +58,35 @@ class QcPlan(models.Model):
     """质检方案头。"""
 
     plan_no = models.CharField(
-        "方案编号", max_length=32, unique=True, validators=[plan_no_validator]
+        "方案编号", max_length=32, unique=True, validators=[plan_no_validator],
+        help_text="全局唯一，只能含字母数字下划线中划线，如 QP-RAW-001",
     )
-    name = models.CharField("方案名称", max_length=128)
+    name = models.CharField("方案名称", max_length=128, help_text="便于业务人员识别的名称")
     category = models.ForeignKey(
         PlanCategory, verbose_name="方案分类", null=True, blank=True,
         on_delete=models.PROTECT, related_name="plans",
     )
     status = models.CharField(
-        "状态", max_length=16, choices=PLAN_STATUS_CHOICES, default="DRAFT"
+        "状态", max_length=16, choices=PLAN_STATUS_CHOICES, default="DRAFT",
+        help_text="草稿、启用、停用。只有启用的方案才能被检验单引用",
     )
-    need_serial = models.BooleanField("填写检验产品序列号", default=False)
-    default_unit = models.CharField("默认单位", max_length=16, blank=True)
-    guide_file = models.FileField("检验依据", upload_to="qc_guide/%Y/%m/", blank=True)
-    trigger_config = models.JSONField("首检触发条件", default=default_trigger_config)
-    remark = models.TextField("备注", blank=True)
+    need_serial = models.BooleanField(
+        "填写检验产品序列号", default=False,
+        help_text="开启后检验时必须录入产品序列号，用于单件追溯",
+    )
+    default_unit = models.CharField(
+        "默认单位", max_length=16, blank=True,
+        help_text="检验数量默认单位，如 Pcs、片、卷",
+    )
+    guide_file = models.FileField(
+        "检验依据", upload_to="qc_guide/%Y/%m/", blank=True,
+        help_text="检验指导书文件，支持 PDF、Word、图片",
+    )
+    trigger_config = models.JSONField(
+        "首检触发条件", default=default_trigger_config,
+        help_text="键为条件代码，值为是否启用。满足任一启用的条件即需重做首检",
+    )
+    remark = models.TextField("备注", blank=True, help_text="补充说明，可空")
 
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, verbose_name="创建人", null=True, blank=True,
@@ -80,6 +101,7 @@ class QcPlan(models.Model):
         verbose_name = "质检方案"
         verbose_name_plural = "质检方案"
         ordering = ["-id"]
+        db_table_comment = "质检方案主表。定义检什么、怎么检、什么情况要重新做首检"
 
     def __str__(self):
         return "%s %s" % (self.plan_no, self.name)
@@ -114,17 +136,30 @@ class QcPlanMethod(models.Model):
     plan = models.ForeignKey(
         QcPlan, verbose_name="所属方案", on_delete=models.CASCADE, related_name="methods"
     )
-    method = models.CharField("检验方式", max_length=16, choices=METHOD_CHOICES)
-    standard = models.CharField("检验标准", max_length=16, choices=STANDARD_CHOICES, default="SAMPLE")
-    need_inspector = models.BooleanField("质检员检验", default=True)
-    extra = models.JSONField("扩展配置", default=dict, blank=True)
-    remark = models.CharField("备注", max_length=255, blank=True)
-    sort = models.IntegerField("排序", default=0)
+    method = models.CharField(
+        "检验方式", max_length=16, choices=METHOD_CHOICES,
+        help_text="首检、过程检、巡检、末检、入库检、出库检",
+    )
+    standard = models.CharField(
+        "检验标准", max_length=16, choices=STANDARD_CHOICES, default="SAMPLE",
+        help_text="全检或抽检",
+    )
+    need_inspector = models.BooleanField(
+        "质检员检验", default=True,
+        help_text="关闭表示由操作工自检，不占用质检员工时",
+    )
+    extra = models.JSONField(
+        "扩展配置", default=dict, blank=True,
+        help_text="预留字段，用于存放抽检比例等将来才需要的配置",
+    )
+    remark = models.CharField("备注", max_length=255, blank=True, help_text="补充说明")
+    sort = models.IntegerField("排序", default=0, help_text="同一方案内的显示顺序")
 
     class Meta:
         verbose_name = "检验方式"
         verbose_name_plural = "检验方式"
         ordering = ["sort", "id"]
+        db_table_comment = "质检方案的检验方式表。同一方案内每种检验方式只允许一行"
         constraints = [
             models.UniqueConstraint(fields=["plan", "method"], name="uniq_plan_method"),
         ]
@@ -139,17 +174,30 @@ class QcItem(models.Model):
     plan = models.ForeignKey(
         QcPlan, verbose_name="所属方案", on_delete=models.CASCADE, related_name="items"
     )
-    name = models.CharField("检验项目名称", max_length=128)
-    standard = models.CharField("标准", max_length=255)
-    tool = models.CharField("工具", max_length=64, blank=True)
-    methods = models.JSONField("适用检验方式", default=list, blank=True)
-    remark = models.CharField("备注", max_length=255, blank=True)
-    sort = models.IntegerField("排序", default=0)
+    name = models.CharField(
+        "检验项目名称", max_length=128,
+        help_text="要检的项，如 外观、尺寸、透光率",
+    )
+    standard = models.CharField(
+        "标准", max_length=255,
+        help_text="判定依据，如 无划痕、公差±0.05mm",
+    )
+    tool = models.CharField(
+        "工具", max_length=64, blank=True,
+        help_text="检验所用工具，如 目视、千分尺",
+    )
+    methods = models.JSONField(
+        "适用检验方式", default=list, blank=True,
+        help_text="该项目在哪些检验方式下要检，存检验方式代码数组",
+    )
+    remark = models.CharField("备注", max_length=255, blank=True, help_text="补充说明")
+    sort = models.IntegerField("排序", default=0, help_text="同一方案内的显示顺序")
 
     class Meta:
         verbose_name = "检验项目"
         verbose_name_plural = "检验项目"
         ordering = ["sort", "id"]
+        db_table_comment = "质检方案的检验项目表。定义具体检验内容与判定标准"
 
     def __str__(self):
         return self.name

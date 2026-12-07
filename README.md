@@ -175,3 +175,36 @@ qms/
 | `frontend\dev-local.cmd` | 单独启动前端，日志写到 `frontend\.tmpbuild\dev.log` |
 
 注意：这几个 `.cmd` 必须使用 CRLF 换行。用 LF 换行保存时 cmd.exe 会静默失效（不报错也不执行），这是本项目已经踩过的坑。
+---
+
+## 9 数据库注释规范
+
+所有业务表必须有中文表注释与字段注释。原因：日常要通过 DBeaver、VSCode、psql 直接看库，没有注释看不懂字段含义。
+
+### 9.1 写注释的方式
+
+| 位置 | 做法 |
+|---|---|
+| 表注释 | 模型的 Meta 里写 `db_table_comment` |
+| 字段注释 | 每个字段第一个参数写中文 verbose_name |
+| 补充说明 | 字段含义不直观时加 help_text |
+
+### 9.2 落库命令
+
+Django 只会自动生成表注释，不会把 verbose_name 写成字段注释，所以每次 migrate 之后必须再跑：
+
+```powershell
+.venv\Scripts\python.exe manage.py db_comments
+```
+
+自检：
+
+```powershell
+.venv\Scripts\python.exe manage.py db_comments --check
+```
+
+输出「所有业务表的字段都有注释」才算合格。
+
+### 9.3 为什么做成命令而不是迁移
+
+迁移只能跑一次，模型里改了中文名后注释就跟不上；命令可重复执行，随时把注释刷新成最新。新加表也不需要再写额外迁移。
