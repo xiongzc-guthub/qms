@@ -5,10 +5,12 @@ import { useUserStore } from '@/stores/user'
 import SideNav from '@/components/SideNav.vue'
 import TopBar from '@/components/TopBar.vue'
 import CapsuleTabs from '@/components/CapsuleTabs.vue'
+import { useUiStore } from '@/stores/ui'
 
 const route = useRoute()
 const router = useRouter()
 const store = useUserStore()
+const ui = useUiStore()
 
 // 顶部胶囊标签：随路由变化自动登记
 const currentTitle = computed(() => {
@@ -22,6 +24,9 @@ if (route.path !== '/home') {
 
 router.afterEach((to) => {
   if (to.path === '/login') return
+  // 工作台是固定标签，由 CapsuleTabs 常驻，不在路由变化时重复登记，
+  // 否则从其他页面点回工作台会多出一个可关闭的「工作台」标签
+  if (to.path === '/home') return
   const found = store.menus.find((m) => m.path === to.path)
   const title = found?.name || (to.meta.title as string) || '工作台'
   store.openTab(to.path, title)
@@ -36,7 +41,8 @@ router.afterEach((to) => {
       <div style="flex: 1; display: flex; flex-direction: column; min-width: 0">
         <CapsuleTabs />
         <div class="qms-main">
-          <router-view />
+          <!-- :key 绑定刷新计数器：顶栏点「刷新」时只重挂载当前页面，标签页不丢 -->
+          <router-view :key="ui.refreshKey" />
         </div>
       </div>
     </div>
