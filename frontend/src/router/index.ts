@@ -1,0 +1,57 @@
+import { createRouter, createWebHashHistory } from 'vue-router'
+import { useUserStore } from '@/stores/user'
+
+const router = createRouter({
+  history: createWebHashHistory(),
+  routes: [
+    {
+      path: '/login',
+      name: 'login',
+      component: () => import('@/views/LoginView.vue'),
+      meta: { public: true, title: '登录' },
+    },
+    {
+      path: '/',
+      component: () => import('@/layouts/DefaultLayout.vue'),
+      children: [
+        {
+          path: '',
+          redirect: '/home',
+        },
+        {
+          path: 'home',
+          name: 'home',
+          component: () => import('@/views/HomeView.vue'),
+          meta: { title: '工作台' },
+        },
+        {
+          // W1 阶段所有业务菜单都指向占位页，W2 起逐个替换为真实页面
+          path: ':pathMatch(.*)*',
+          name: 'placeholder',
+          component: () => import('@/views/PlaceholderView.vue'),
+          meta: { title: '功能占位' },
+        },
+      ],
+    },
+  ],
+})
+
+router.beforeEach(async (to) => {
+  const store = useUserStore()
+  if (to.meta.public) {
+    return true
+  }
+  if (!store.isLoggedIn) {
+    return { path: '/login' }
+  }
+  if (!store.user) {
+    try {
+      await store.loadMe()
+    } catch (e) {
+      return { path: '/login' }
+    }
+  }
+  return true
+})
+
+export default router

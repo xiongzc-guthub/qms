@@ -1,0 +1,103 @@
+/* Element Plus 主题覆盖
+   取值来自参考站实测（见 参考站UI风格规范-20261207.md 第 8.1 节）
+*/
+:root {
+  --el-color-primary: #0098ee;
+  --el-color-primary-light-3: #33acf1;
+  --el-color-primary-light-5: #66c5f5;
+  --el-color-primary-light-7: #99d9f9;
+  --el-color-primary-light-8: #cceafd;
+  --el-color-primary-light-9: #e6f5fd;
+  --el-color-primary-dark-2: #0088d5;
+
+  --el-color-success: #09b000;
+  --el-color-warning: #ffc000;
+  --el-color-danger: #ed0000;
+  --el-color-info: #909399;
+
+  --el-text-color-primary: #282828;
+  --el-text-color-regular: #585858;
+  --el-text-color-secondary: #787878;
+  --el-text-color-placeholder: #989898;
+  --el-text-color-disabled: #aaaaaa;
+
+  --el-border-color: #dddddd;
+  --el-border-color-light: #e5e5e5;
+  --el-border-color-lighter: #f5f6f6;
+  --el-border-color-extra-light: #f5f6f6;
+
+  --el-bg-color: #ffffff;
+  --el-bg-color-page: #f2f3f5;
+  --el-fill-color-light: #f5f5f5;
+  --el-fill-color-lighter: #fcfcfd;
+
+  --el-border-radius-base: 4px;
+  --el-border-radius-small: 2px;
+  --el-border-radius-round: 20px;
+
+  --el-font-size-base: 14px;
+  --el-font-size-small: 12px;
+  --el-font-size-medium: 14px;
+  --el-font-size-large: 18px;
+
+  --el-component-size: 32px;
+  --el-component-size-small: 24px;
+
+  --el-font-family: "PingFang SC", "Microsoft YaHei", "Source Han Sans CN",
+    AlibabaPuHuiTi, "Helvetica Neue", Helvetica, Arial, sans-serif;
+
+  --el-table-header-bg-color: #f5f6f6;
+  --el-table-header-text-color: #000000;
+  --el-table-border-color: #e5e5e5;
+  --el-table-row-hover-bg-color: #f5f5f5;
+  --el-table-tr-bg-color: #ffffff;
+  --el-table-text-color: #484848;
+
+  --el-dialog-border-radius: 8px;
+  --el-dialog-padding-primary: 24px;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  font-family: var(--el-font-family);
+  font-size: 14px;
+  color: var(--el-text-color-primary);
+  background: var(--el-bg-color-page);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* 紧凑表格：34px 行高 + 极淡斑马纹（参考站实测值）
+   注意：.qms-table 与 .el-table 是同一个元素，选择器必须写成复合选择器，
+   不能写成 .qms-table .el-table（那是后代选择器，永远不命中）。
+*/
+.qms-table.el-table th.el-table__cell {
+  height: 34px;
+  padding: 0 16px;
+  font-size: 13px;
+  font-weight: 700;
+  background: #f5f6f6;
+  color: #000;
+}
+.qms-table.el-table td.el-table__cell {
+  height: 34px;
+  padding: 0 16px;
+  font-size: 13px;
+  color: #484848;
+}
+.qms-table.el-table .cell {
+  padding: 0;
+  line-height: 18px;
+}
+.qms-table.el-table tr:nth-child(2n) td.el-table__cell {
+  background: #fcfcfd;
+}
+.qms-table.el-table .el-table__row:hover > td.el-table__cell {
+  background: #f5f5f5 !important;
+}
