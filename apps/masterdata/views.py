@@ -1,4 +1,5 @@
 from django.db.models import Count, Q
+from django.db.models.deletion import ProtectedError
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
@@ -6,6 +7,8 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from .constants import MATERIAL_TYPE_CHOICES, UNIT_OPTIONS
+from apps.business_codes.service import next_code as next_business_code
+
 from .models import Material, MaterialCategory
 from .serializers import (
     MaterialCategorySerializer,
@@ -88,6 +91,13 @@ class MaterialViewSet(viewsets.ModelViewSet):
             return MaterialListSerializer
         return MaterialDetailSerializer
 
+    def destroy(self, request, *args, **kwargs):
+        try:
+            return super().destroy(request, *args, **kwargs)
+        except ProtectedError:
+            return Response({"code": 409, "msg": "该物料已被检验配置引用，不能删除，可改为停用"},
+                            status=status.HTTP_409_CONFLICT)
+
     @extend_schema(
         summary="获取下一个可用物料编码",
         parameters=[OpenApiParameter("material_type", str, description="物料类型代码")],
@@ -100,7 +110,7 @@ class MaterialViewSet(viewsets.ModelViewSet):
         return Response({
             "code": 0,
             "msg": "",
-            "data": {"code": Material.next_code(mtype)},
+            "data": {"code": next_business_code("masterdata.materials", {"material_type": mtype})},
         })
 
     @extend_schema(summary="取物料类型与单位等下拉选项", responses=None)

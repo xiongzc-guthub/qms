@@ -1,0 +1,146 @@
+from decimal import ROUND_CEILING, Decimal, InvalidOperation
+
+from django.db import transaction
+from django.db.models import Prefetch, Q
+from django.utils import timezone
+from rest_framework.exceptions import ValidationError
+
+from apps.qc_iqc.models import IqcContent, IqcContentGroup, IqcSamplingRatio
+
+from .models import IncomingInspection, InspectionAudit, InspectionMethod, InspectionSample, PurchaseArrival
+
+# 上线首版按整件取样。限制一次写入规模，避免配置误填瞬间生成大量明细。
+MAX_SAMPLES = 2000
+
+
+def failure(message):
+    raise ValidationError({'detail': message})
+
+
+def sampling_plan(arrival):
+    groups = IqcContentGroup.objects.filter(
+        Q(material=arrival.material) | Q(material__isnull=True),
+        is_active=True, category__is_active=True, check_method__is_active=True,
+    ).select_related('category', 'check_method').prefetch_related(Prefetch(
+        'contents', queryset=IqcContent.objects.filter(is_active=True).order_by('id'), to_attr='planned_items',
+    )).order_by('check_method__name', 'category__name', 'material_id', 'id')
+    preferred = {}
+    for group in groups:
+        key = (group.check_method_id, group.category_id)
+        if key not in preferred or group.material_id is not None:
+            preferred[key] = group
+    methods = {}
+    ratios = { (r.category_id, r.material_id): r for r in IqcSamplingRatio.objects.filter(
+        Q(material=arrival.material) | Q(material__isnull=True), is_active=True,
+        category_id__in={group.category_id for group in preferred.values()},
+    ) }
+    for group in preferred.values():
+        ratio = ratios.get((group.category_id, arrival.material_id)) or ratios.get((group.category_id, None))
+        suggested = int((Decimal(arrival.received_qty) * ratio.ratio_percent / 100).to_integral_value(rounding=ROUND_CEILING)) if ratio else None
+        method = methods.setdefault(group.check_method_id, {'id': group.check_method_id, 'name': group.check_method.name,
+                                    'sections': [], 'suggested_count': None, 'items': []})
+        items = [dict(id=item.id, code=item.code, name=item.item_name, category_name=group.category.name,
+                      value_type=item.value_type, tool=item.tool, standard=item.effective_inspection_requirement,
+                      lower_limit=str(item.lower_limit) if item.lower_limit is not None else None,
+                      upper_limit=str(item.upper_limit) if item.upper_limit is not None else None,
+                      unit=item.unit, is_key=item.is_key) for item in group.planned_items]
+        method['sections'].append(dict(category_name=group.category.name, required=group.is_required,
+                                       ratio_percent=str(ratio.ratio_percent) if ratio else None, suggested_count=suggested,
+                                       item_names=[i['name'] for i in items]))
+        method['items'].extend(items)
+    for method in methods.values():
+        counts = [s['suggested_count'] for s in method['sections']]
+        # 同一检查方法合并类别，复用样本；任一类别缺比例时由取样人确认数量。
+        method['suggested_count'] = max(counts) if all(n is not None for n in counts) else None
+    return list(methods.values())
+
+
+@transaction.atomic
+def take_samples(arrival_id, counts, actor):
+    arrival = PurchaseArrival.objects.select_for_update().get(pk=arrival_id)
+    if IncomingInspection.objects.filter(arrival=arrival).exists():
+        failure('该到货已取样，请打开对应质检单。')
+    plan = sampling_plan(arrival)
+    if not plan:
+        failure('未找到启用的来料检验配置，请先维护物料或通用检查配置。')
+    if len({row['id'] for row in counts}) != len(counts):
+        failure('检查方法不能重复提交。')
+    submitted = {row['id']: row['sample_count'] for row in counts}
+    if set(submitted) - {method['id'] for method in plan}:
+        failure('检查方法已变化，请重新展开并确认取样。')
+    for method in plan:
+        count = submitted.get(method['id'], 0)
+        if count > arrival.received_qty:
+            failure(f"{method['name']}：样本数不能超过到货数量。")
+        if not count and any(s['required'] for s in method['sections']):
+            failure(f"{method['name']}为必检方法，请填写样本数。")
+        if count and any(not s['item_names'] for s in method['sections']):
+            failure(f"{method['name']}含没有启用点检项目的类别，请先补齐检验配置。")
+    total = sum(submitted.values())
+    if not total or total > MAX_SAMPLES:
+        failure(f'至少取 1 个样本，单次各方法合计不得超过 {MAX_SAMPLES}。')
+    now = timezone.now()
+    doc = IncomingInspection.objects.create(arrival=arrival, number=f'IQC-{arrival.pk:09d}', sampled_by=actor, sampled_at=now)
+    created = []
+    for method in plan:
+        count = submitted.get(method['id'], 0)
+        if not count:
+            continue
+        parent = InspectionMethod.objects.create(inspection=doc, method_name=method['name'], sample_count=count,
+                                                  items=method['items'], scope=method['sections'])
+        InspectionSample.objects.bulk_create([InspectionSample(method=parent, number=index) for index in range(1, count + 1)])
+        created.append({'method': parent.method_name, 'sample_count': count})
+    InspectionAudit.objects.create(inspection=doc, actor=actor, action='SAMPLE', before={}, after={'methods': created}, reason='确认来料取样')
+    return doc
+
+
+@transaction.atomic
+def record_sample(inspection_id, sample_id, results, actor, reason):
+    doc = IncomingInspection.objects.select_for_update().get(pk=inspection_id)
+    if doc.status != 'PENDING':
+        failure('质检单已完成，不可修改样本结果。')
+    from django.shortcuts import get_object_or_404
+    sample = get_object_or_404(InspectionSample.objects.select_related('method'), pk=sample_id, method__inspection=doc)
+    items = {str(item['id']): item for item in sample.method.items}
+    if set(items) != set(results):
+        failure('请填写该样本的全部点检项目。')
+    cleaned = {}
+    for key, item in items.items():
+        entered = results[key]
+        value, result = entered['value'], entered['result']
+        if item['value_type'] == 'NUMERIC':
+            try:
+                measurement = Decimal(value)
+                if not measurement.is_finite() or measurement.adjusted() > 12 or measurement.as_tuple().exponent < -6:
+                    raise InvalidOperation
+            except InvalidOperation:
+                failure(f"{item['name']}：请输入有效数值，最多六位小数。")
+            lower, upper = item['lower_limit'], item['upper_limit']
+            if (lower is not None and measurement < Decimal(lower)) or (upper is not None and measurement > Decimal(upper)):
+                result = 'NG'
+        cleaned[key] = {'value': value, 'result': result}
+    result = 'NG' if any(row['result'] == 'NG' for row in cleaned.values()) else 'OK'
+    if sample.recorded_at and sample.results == cleaned:
+        return
+    if sample.recorded_at and not reason.strip():
+        failure('改录已保存的样本需要填写原因。')
+    before = {'sample': sample.id, 'result': sample.result, 'results': sample.results}
+    sample.results, sample.result, sample.recorded_by, sample.recorded_at = cleaned, result, actor, timezone.now()
+    sample.save(update_fields=['results', 'result', 'recorded_by', 'recorded_at'])
+    InspectionAudit.objects.create(inspection=doc, actor=actor, action='RECORD', before=before,
+                                   after={'sample': sample.id, 'result': result, 'results': cleaned}, reason=reason or '首次录入')
+
+
+@transaction.atomic
+def complete_inspection(inspection_id, actor):
+    doc = IncomingInspection.objects.select_for_update().get(pk=inspection_id)
+    if doc.status != 'PENDING':
+        failure('质检单已经完成。')
+    samples = InspectionSample.objects.filter(method__inspection=doc)
+    if not samples.exists() or samples.filter(result='').exists():
+        failure('请先保存所有检查方法下的全部样本结果。')
+    doc.status = 'NG' if samples.filter(result='NG').exists() else 'OK'
+    doc.completed_by, doc.completed_at = actor, timezone.now()
+    doc.save(update_fields=['status', 'completed_by', 'completed_at'])
+    InspectionAudit.objects.create(inspection=doc, actor=actor, action='COMPLETE', before={'status': 'PENDING'},
+                                   after={'status': doc.status}, reason='按全部检查样本生成总判定')

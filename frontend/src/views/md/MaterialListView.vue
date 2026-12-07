@@ -21,7 +21,7 @@
         <el-button @click="resetQuery">重置</el-button>
       </div>
       <div class="qms-toolbar__right">
-        <el-button @click="categoryVisible = true">分类管理</el-button>
+        <el-button @click="openCategoryDialog">分类管理</el-button>
         <el-button type="primary" @click="openCreate">新增物料</el-button>
       </div>
     </div>
@@ -221,7 +221,8 @@
     <el-dialog v-model="categoryVisible" title="物料分类管理" width="800px" top="8vh">
       <div class="qms-dialog-body">
         <div style="margin-bottom: 8px">
-          <el-input v-model="catForm.name" placeholder="分类名称" style="width: 180px" />
+          <el-input v-model="catForm.name" placeholder="分类名称" style="width: 150px" />
+          <el-input v-model="catForm.code" placeholder="分类编码（自动，可改）" style="width: 167px" @input="catCodeRequest++" />
           <el-tree-select
             v-model="catForm.parent"
             :data="treeData"
@@ -265,6 +266,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { unwrapDetail } from '@/api/request'
+import { suggestBusinessCode } from '@/api/businessCode'
 import {
   MATERIAL_TYPE_OPTIONS,
   STATUS_OPTIONS,
@@ -309,7 +311,19 @@ const categoryVisible = ref(false)
 const formRef = ref()
 const treeRef = ref()
 
-const catForm = reactive({ id: null as number | null, name: '', parent: null as number | null })
+const catForm = reactive({ id: null as number | null, name: '', code: '', parent: null as number | null })
+let catCodeRequest = 0
+async function suggestCategoryCode() {
+  const request = ++catCodeRequest
+  try {
+    const code = await suggestBusinessCode('masterdata.categories')
+    if (request === catCodeRequest && categoryVisible.value && !catForm.id) catForm.code = code
+  } catch { /* 留空由保存接口生成 */ }
+}
+function openCategoryDialog() {
+  categoryVisible.value = true
+  resetCatForm()
+}
 
 const form = reactive<Material>(emptyMaterial())
 
@@ -497,7 +511,9 @@ async function remove(row: Material) {
 function resetCatForm() {
   catForm.id = null
   catForm.name = ''
+  catForm.code = ''
   catForm.parent = null
+  if (categoryVisible.value) void suggestCategoryCode()
 }
 
 async function addCategory() {
@@ -507,22 +523,24 @@ async function addCategory() {
   }
   try {
     if (catForm.id) {
-      await updateCategory(catForm.id, { name: catForm.name.trim(), parent: catForm.parent })
+      await updateCategory(catForm.id, { name: catForm.name.trim(), code: catForm.code.trim(), parent: catForm.parent })
       ElMessage.success('已保存')
     } else {
-      await createCategory({ name: catForm.name.trim(), parent: catForm.parent, sort: 0, is_active: true })
+      await createCategory({ name: catForm.name.trim(), code: catForm.code.trim(), parent: catForm.parent, sort: 0, is_active: true })
       ElMessage.success('已新增')
     }
     resetCatForm()
     await loadTree()
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.parent?.[0] || '操作失败')
+    ElMessage.error(e?.response?.data?.code?.[0] || e?.response?.data?.parent?.[0] || '操作失败')
   }
 }
 
 function editCategory(row: MaterialCategory) {
   catForm.id = row.id
+  catCodeRequest++
   catForm.name = row.name
+  catForm.code = row.code ?? ''
   catForm.parent = row.parent
 }
 

@@ -117,8 +117,18 @@ class User(AbstractUser):
         on_delete=models.SET_NULL, related_name="users",
     )
     roles = models.ManyToManyField(Role, verbose_name="角色", blank=True, related_name="users")
+    personnel = models.OneToOneField(
+        "masterdata.Personnel", null=True, blank=True, on_delete=models.PROTECT,
+        related_name="login_account", verbose_name="关联人员档案", db_comment="登录账号关联的人员档案编号；旧账号可为空",
+    )
+    must_change_password = models.BooleanField(
+        "须修改密码", default=False, db_comment="使用首次或重置口令时必须先改密",
+    )
+    credential_version = models.PositiveBigIntegerField(
+        "凭证版本", default=0, db_comment="重置或更改密码时递增，用于吊销已签发的令牌",
+    )
 
-    history = HistoricalRecords(excluded_fields=["password", "last_login"])
+    history = HistoricalRecords(excluded_fields=["password", "last_login", "credential_version"])
 
     class Meta:
         verbose_name = "用户"
@@ -129,11 +139,17 @@ class User(AbstractUser):
     def __str__(self):
         return self.name or self.username
 
+    def account_is_available(self):
+        return self.is_active and (self.personnel_id is None or self.personnel.is_active)
+
+    def effective_roles(self):
+        if not self.account_is_available():
+            return self.roles.none()
+        roles = self.roles.filter(is_active=True).exclude(pk__in=UserRoleDisabled.objects.filter(user=self).values("role_id"))
+        return roles if self.is_superuser else roles.exclude(code__iexact="admin")
+
     def all_menu_codes(self):
-        codes = set()
-        for role in self.roles.all():
-            codes.update(role.menu_codes())
-        return codes
+        return set(Menu.objects.filter(roles__in=self.effective_roles()).values_list("code", flat=True))
 
     def menu_tree(self):
         """返回该用户可见的菜单树，供前端渲染导航。"""
@@ -155,3 +171,46 @@ class User(AbstractUser):
                 "parent": m.parent_id,
             })
         return nodes
+
+
+class UserRoleDisabled(models.Model):
+    """存在该记录时暂停授权，原用户角色关系仍保留。"""
+
+    id = models.BigAutoField("主键", primary_key=True, db_comment="角色停用覆盖记录主键")
+    user = models.ForeignKey(
+        User, on_delete=models.CASCADE, related_name="disabled_role_links",
+        verbose_name="登录账号", db_comment="停用角色授权所对应的登录账号编号",
+    )
+    role = models.ForeignKey(
+        Role, on_delete=models.CASCADE, related_name="disabled_user_links",
+        verbose_name="角色", db_comment="暂停授权的角色编号；不删除原关联",
+    )
+
+    class Meta:
+        verbose_name = "用户角色停用覆盖"
+        verbose_name_plural = verbose_name
+        db_table_comment = "用户角色停用覆盖，存在记录即暂停现有用户角色关联的授权"
+        constraints = [models.UniqueConstraint(fields=["user", "role"], name="uq_core_user_disabled_role")]
+
+
+class UserLayoutPreference(models.Model):
+    """账号级显示顺序；不参与菜单和业务权限判定。"""
+
+    id = models.BigAutoField("主键", primary_key=True, db_comment="系统生成的布局偏好主键")
+    user = models.OneToOneField(
+        User, on_delete=models.CASCADE, related_name="layout_preference",
+        verbose_name="登录账号", db_comment="布局偏好所属的登录账号编号",
+    )
+    modules = models.JSONField(
+        "模块顺序", default=list, blank=True, db_comment="左侧模块的显示顺序，按模块编码记录",
+    )
+    cards = models.JSONField(
+        "功能卡片顺序", default=dict, blank=True,
+        db_comment="右侧各功能块的显示顺序，分组保存菜单路径列表",
+    )
+    updated_at = models.DateTimeField("更新时间", auto_now=True, db_comment="最后一次保存偏好的时间")
+
+    class Meta:
+        verbose_name = "个人界面布局"
+        verbose_name_plural = verbose_name
+        db_table_comment = "按登录账号保存的个人界面布局，不参与业务授权"

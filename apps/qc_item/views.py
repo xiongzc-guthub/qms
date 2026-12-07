@@ -1,3 +1,4 @@
+from django.db.models.deletion import ProtectedError
 from drf_spectacular.utils import extend_schema
 from rest_framework import viewsets
 from rest_framework.decorators import action
@@ -11,6 +12,8 @@ from .constants import (
     UNIT_OPTIONS,
     VALUE_TYPE_CHOICES,
 )
+from apps.business_codes.service import next_code as next_business_code
+
 from .models import QcItemLibrary
 from .serializers import QcItemLibraryDetailSerializer, QcItemLibraryListSerializer
 
@@ -68,7 +71,10 @@ class QcItemLibraryViewSet(viewsets.ModelViewSet):
     def destroy(self, request, *args, **kwargs):
         instance = self.get_object()
         label = instance.code_name
-        self.perform_destroy(instance)
+        try:
+            self.perform_destroy(instance)
+        except ProtectedError:
+            return Response({"code": 409, "msg": "该检验项目已被质检方案引用，请改为停用"}, status=409)
         return Response({"code": 0, "msg": "已删除「%s」" % label, "data": None})
 
     @extend_schema(summary="获取下一个可用项目编码", responses=None)
@@ -78,7 +84,7 @@ class QcItemLibraryViewSet(viewsets.ModelViewSet):
         return Response({
             "code": 0,
             "msg": "",
-            "data": {"code": QcItemLibrary.next_code()},
+            "data": {"code": next_business_code("quality.item-library")},
         })
 
     @extend_schema(summary="启用或停用检验项目", responses=None)

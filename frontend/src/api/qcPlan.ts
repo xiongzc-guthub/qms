@@ -23,6 +23,8 @@ export interface PlanMethod {
 
 export interface QcItem {
   id?: number
+  item_library?: number | null
+  item_library_code?: string
   name: string
   standard: string
   tool: string

@@ -8,7 +8,8 @@
 
 设计取舍：
 - 检验项目用 JSON 数组存「适用检验方式」，而不是多对多表。原因是项目数量少（通常十几条），
-  用 JSON 可以直接跟着方案一起保存，减少一次关联维护；将来若需要跨方案复用项目，再拆表。
+  用 JSON 可以直接跟着方案一起保存，减少一次关联维护。
+- 项目可引用项目库；方案自己的项目名称、标准和工具仍独立保存，不随库更新。
 """
 from django.conf import settings
 from django.core.validators import RegexValidator
@@ -173,6 +174,12 @@ class QcItem(models.Model):
 
     plan = models.ForeignKey(
         QcPlan, verbose_name="所属方案", on_delete=models.CASCADE, related_name="items"
+    )
+    item_library = models.ForeignKey(
+        "qc_item.QcItemLibrary", verbose_name="来源检验项目", null=True, blank=True,
+        on_delete=models.PROTECT, related_name="plan_items",
+        db_comment="来源检验项目库编号；为空表示手录，方案标准不随项目库更新",
+        help_text="可选项目库来源；手录项留空。方案名称、标准和工具独立保存。",
     )
     name = models.CharField(
         "检验项目名称", max_length=128,

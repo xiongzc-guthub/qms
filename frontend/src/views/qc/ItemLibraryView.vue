@@ -39,6 +39,7 @@
       </div>
       <div class="qms-toolbar__right">
         <span class="qms-toolbar__hint">共 {{ total }} 条</span>
+        <TableColumnSettings :settings="tableSettings" />
         <el-button type="primary" @click="openCreate">新增检验项目</el-button>
       </div>
     </div>
@@ -53,40 +54,20 @@
       stripe
       height="100%"
     >
-      <el-table-column prop="code" label="项目编码" width="130" />
-      <el-table-column prop="name" label="检验项目" min-width="130" show-overflow-tooltip />
-      <el-table-column prop="category" label="分类" width="100" show-overflow-tooltip>
-        <template #default="{ row }">{{ row.category || '--' }}</template>
-      </el-table-column>
-      <el-table-column prop="standard" label="判定标准" min-width="220" show-overflow-tooltip />
-      <el-table-column prop="tool" label="检验工具" width="120" show-overflow-tooltip>
-        <template #default="{ row }">{{ row.tool || '--' }}</template>
-      </el-table-column>
-      <el-table-column label="数据类型" width="90" align="center">
-        <template #default="{ row }">
-          <el-tag size="small" type="info">{{ row.value_type_label }}</el-tag>
-        </template>
-      </el-table-column>
-      <el-table-column label="上下限" width="160" align="center">
-        <template #default="{ row }">
+      <el-table-column v-for="col in visibleColumns" :key="col.key" :prop="col.key" :label="col.label"
+        :width="col.width" :min-width="col.key === 'standard' ? 200 : 130" show-overflow-tooltip>
+        <template v-if="col.key === 'limits'" #default="{ row }">
           <span v-if="row.lower_limit !== null || row.upper_limit !== null">
-            {{ fmtLimit(row.lower_limit) }} ~ {{ fmtLimit(row.upper_limit) }}
-            <span v-if="row.unit" class="qms-unit">{{ row.unit }}</span>
+            {{ fmtLimit(row.lower_limit) }} ~ {{ fmtLimit(row.upper_limit) }} {{ row.unit }}
           </span>
-          <span v-else style="color: #c0c4cc">--</span>
+          <span v-else>--</span>
         </template>
-      </el-table-column>
-      <el-table-column label="关键项" width="80" align="center">
-        <template #default="{ row }">
+        <template v-else-if="col.key === 'is_key'" #default="{ row }">
           <el-tag v-if="row.is_key" size="small" type="danger">关键项</el-tag>
-          <span v-else style="color: #c0c4cc">--</span>
+          <span v-else>--</span>
         </template>
-      </el-table-column>
-      <el-table-column label="状态" width="80" align="center">
-        <template #default="{ row }">
-          <el-tag :type="row.status === 'ENABLED' ? 'success' : 'info'" size="small">
-            {{ row.status_label }}
-          </el-tag>
+        <template v-else-if="col.key === 'status_label'" #default="{ row }">
+          <el-tag :type="row.status === 'ENABLED' ? 'success' : 'info'" size="small">{{ row.status_label }}</el-tag>
         </template>
       </el-table-column>
       <el-table-column label="操作" width="160" fixed="right">
@@ -265,6 +246,9 @@
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { unwrapDetail } from '@/api/request'
+import TableColumnSettings from '@/components/TableColumnSettings.vue'
+import { useTableColumns } from '@/composables/useTableColumns'
+import { useUserStore } from '@/stores/user'
 import {
   STATUS_OPTIONS,
   VALUE_TYPE_OPTIONS,
@@ -283,6 +267,18 @@ import {
 const loading = ref(false)
 const saving = ref(false)
 const rows = ref<QcItemLibrary[]>([])
+const userStore = useUserStore()
+const tableSettings = useTableColumns({
+  pageKey: 'qc-item-library', accountKey: () => userStore.user?.username,
+  columns: [
+    { key: 'code', label: '项目编码', width: 130 }, { key: 'name', label: '检验项目' },
+    { key: 'category', label: '分类', width: 100 }, { key: 'standard', label: '判定标准' },
+    { key: 'tool', label: '检验工具', width: 120 }, { key: 'value_type_label', label: '数据类型', width: 90 },
+    { key: 'limits', label: '上下限', width: 160 }, { key: 'is_key', label: '关键项', width: 80 },
+    { key: 'status_label', label: '状态', width: 80 },
+  ],
+})
+const { visibleColumns } = tableSettings
 const total = ref(0)
 const dialogVisible = ref(false)
 const formRef = ref()

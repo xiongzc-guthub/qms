@@ -1,10 +1,12 @@
 """缺陷原因库的序列化器。"""
 from rest_framework import serializers
 
+from apps.business_codes.serializers import BusinessCodeSerializerMixin
+
 from .models import DefectCategory, DefectReason
 
 
-class DefectCategorySerializer(serializers.ModelSerializer):
+class DefectCategorySerializer(BusinessCodeSerializerMixin, serializers.ModelSerializer):
     """缺陷分类：树形节点。
 
     reason_count 统计的是「直接挂在该分类下」的缺陷原因数量，
@@ -66,7 +68,7 @@ class DefectReasonListSerializer(serializers.ModelSerializer):
         ]
 
 
-class DefectReasonDetailSerializer(serializers.ModelSerializer):
+class DefectReasonDetailSerializer(BusinessCodeSerializerMixin, serializers.ModelSerializer):
     """详情与保存用：全字段。"""
 
     severity_label = serializers.CharField(source="get_severity_display", read_only=True)

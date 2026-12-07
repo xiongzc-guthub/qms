@@ -2,13 +2,13 @@
 import { computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { useUserStore } from '@/stores/user'
+import { useModuleNavigation } from '@/composables/useModuleNavigation'
 
 const store = useUserStore()
 const router = useRouter()
 
-const shortcuts = computed(() =>
-  store.menus.filter((m) => m.parent).slice(0, 8),
-)
+const { groups } = useModuleNavigation()
+const shortcuts = computed(() => groups.value.flatMap((group) => group.children).slice(0, 8))
 
 function go(path: string) {
   router.push(path)

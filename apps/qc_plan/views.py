@@ -1,27 +1,47 @@
-from django.db.models import Count
+from django.db import IntegrityError, transaction
+from django.db.models import Count, Prefetch
+from django.db.models.deletion import ProtectedError
 from drf_spectacular.utils import extend_schema
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
+from .category_serializers import PlanCategoryMaintenanceSerializer
 from .constants import TRIGGER_LABELS, default_trigger_config
-from .models import PlanCategory, QcPlan
-from .serializers import (
-    PlanCategorySerializer,
-    QcPlanDetailSerializer,
-    QcPlanListSerializer,
-)
+from .models import PlanCategory, QcItem, QcPlan
+from .serializers import QcPlanDetailSerializer, QcPlanListSerializer
 
 
 class PlanCategoryViewSet(viewsets.ModelViewSet):
     """方案分类增删改查。"""
 
-    queryset = PlanCategory.objects.all()
-    serializer_class = PlanCategorySerializer
+    queryset = PlanCategory.objects.annotate(plan_count=Count("plans"))
+    serializer_class = PlanCategoryMaintenanceSerializer
     permission_classes = [IsAuthenticated]
     filterset_fields = ["is_active"]
     search_fields = ["name", "code"]
+    ordering_fields = ["sort", "id"]
+    ordering = ["sort", "id"]
+
+    def destroy(self, request, *args, **kwargs):
+        category = self.get_object()
+        category_id = category.pk
+        # PROTECT 保留所有既有方案的分类引用；并发建方案时外键再次兜底。
+        try:
+            with transaction.atomic():
+                self.perform_destroy(category)
+        except ProtectedError:
+            pass
+        except IntegrityError:
+            if not QcPlan.objects.filter(category_id=category_id).exists():
+                raise
+        else:
+            return Response(status=status.HTTP_204_NO_CONTENT)
+        return Response(
+            {"code": 1, "msg": "该分类已被质检方案使用，不能删除，可改为停用。"},
+            status=status.HTTP_409_CONFLICT,
+        )
 
 
 class QcPlanViewSet(viewsets.ModelViewSet):
@@ -39,7 +59,9 @@ class QcPlanViewSet(viewsets.ModelViewSet):
     def get_queryset(self):
         return (
             QcPlan.objects.select_related("category", "created_by")
-            .prefetch_related("methods", "items")
+            .prefetch_related(
+                "methods", Prefetch("items", queryset=QcItem.objects.select_related("item_library")),
+            )
             .annotate(item_count=Count("items", distinct=True))
         )
 

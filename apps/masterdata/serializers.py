@@ -1,9 +1,11 @@
 from rest_framework import serializers
 
+from apps.business_codes.serializers import BusinessCodeSerializerMixin
+
 from .models import Material, MaterialCategory
 
 
-class MaterialCategorySerializer(serializers.ModelSerializer):
+class MaterialCategorySerializer(BusinessCodeSerializerMixin, serializers.ModelSerializer):
     material_count = serializers.IntegerField(source="materials.count", read_only=True)
 
     class Meta:
@@ -52,7 +54,7 @@ class MaterialListSerializer(serializers.ModelSerializer):
         ]
 
 
-class MaterialDetailSerializer(serializers.ModelSerializer):
+class MaterialDetailSerializer(BusinessCodeSerializerMixin, serializers.ModelSerializer):
     """详情与保存用：全字段。"""
 
     material_type_label = serializers.CharField(source="get_material_type_display", read_only=True)

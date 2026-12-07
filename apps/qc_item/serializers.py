@@ -1,5 +1,7 @@
 from rest_framework import serializers
 
+from apps.business_codes.serializers import BusinessCodeSerializerMixin
+
 from .models import QcItemLibrary
 
 
@@ -21,7 +23,7 @@ class QcItemLibraryListSerializer(serializers.ModelSerializer):
         ]
 
 
-class QcItemLibraryDetailSerializer(serializers.ModelSerializer):
+class QcItemLibraryDetailSerializer(BusinessCodeSerializerMixin, serializers.ModelSerializer):
     """详情与保存用：全字段。"""
 
     value_type_label = serializers.CharField(source="get_value_type_display", read_only=True)

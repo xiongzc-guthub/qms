@@ -44,8 +44,11 @@
 }
 
 /* 顶栏右侧：功能搜索框（胶囊 16px 圆角 / 28px 高，参考站实测风格） */
-.qms-header__search {
-  width: 220px;
+.qms-header__right .qms-header__search {
+  width: 74px;
+  flex: 0 0 74px;
+  min-width: 0;
+  max-width: 74px;
 }
 .qms-header__search .el-input__wrapper {
   height: 28px;

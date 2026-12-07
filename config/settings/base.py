@@ -23,11 +23,16 @@ INSTALLED_APPS = [
     "simple_history",
     # 业务
     "apps.core",
+    "apps.business_codes",
     "apps.masterdata",
     "apps.qc_plan",
     "apps.qc_order",
     "apps.qc_defect",
     "apps.qc_item",
+    "apps.qc_config",
+    "apps.qc_iqc",
+    "apps.iqc_execution.apps.IqcExecutionConfig",
+    "apps.qc_pqc",
     "apps.qc_scrap",
     "apps.qc_problem",
     "apps.qc_audit",
@@ -87,7 +92,7 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 # ---------- DRF ----------
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": (
-        "rest_framework_simplejwt.authentication.JWTAuthentication",
+        "apps.core.authentication.QmsJWTAuthentication",
     ),
     "DEFAULT_PERMISSION_CLASSES": ("rest_framework.permissions.IsAuthenticated",),
     "DEFAULT_FILTER_BACKENDS": (
@@ -107,6 +112,9 @@ SPECTACULAR_SETTINGS = {
     "VERSION": "0.1.0",
     "SERVE_INCLUDE_SCHEMA": False,
 }
+
+# 仅开发环境允许账号管理接口使用通用临时密码；生产必须配置不同口令。
+QMS_ACCOUNT_INITIAL_PASSWORD = os.environ.get("QMS_ACCOUNT_INITIAL_PASSWORD")
 
 # 默认 30 条一页，与参考站一致
 SIMPLE_JWT = {

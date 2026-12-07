@@ -16,3 +16,8 @@ frontend/.tmpbuild/
 schema-check.yml
 *.yml.tmp
 
+# 本地验收脚本、截图和数据库备份不提交
+/.tmp_mes_scan/
+/.tmp_qms_ui/
+*.dump
+

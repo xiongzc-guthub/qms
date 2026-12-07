@@ -1,6 +1,9 @@
+from django.db import transaction
 from rest_framework import serializers
 
 from .constants import METHOD_CHOICES, TRIGGER_LABELS
+from apps.business_codes.serializers import BusinessCodeSerializerMixin
+
 from .models import PlanCategory, QcItem, QcPlan, QcPlanMethod
 
 
@@ -25,16 +28,17 @@ class QcPlanMethodSerializer(serializers.ModelSerializer):
 
 
 class QcItemSerializer(serializers.ModelSerializer):
+    id = serializers.IntegerField(required=False, min_value=1)
+    item_library_code = serializers.CharField(source="item_library.code", read_only=True, allow_null=True)
+    methods = serializers.ListField(child=serializers.ChoiceField(choices=METHOD_CHOICES), required=False)
+
     class Meta:
         model = QcItem
-        fields = ["id", "name", "standard", "tool", "methods", "remark", "sort"]
-
-    def validate_methods(self, value):
-        allowed = {code for code, _ in METHOD_CHOICES}
-        bad = set(value or []) - allowed
-        if bad:
-            raise serializers.ValidationError("存在非法检验方式：%s" % ", ".join(sorted(bad)))
-        return value
+        fields = ["id", "item_library", "item_library_code", "name", "standard", "tool", "methods", "remark", "sort"]
+        extra_kwargs = {
+            "name": {"required": False},
+            "standard": {"required": False},
+        }
 
 
 class QcPlanListSerializer(serializers.ModelSerializer):
@@ -67,7 +71,7 @@ class QcPlanListSerializer(serializers.ModelSerializer):
         return request.build_absolute_uri(url) if request else url
 
 
-class QcPlanDetailSerializer(serializers.ModelSerializer):
+class QcPlanDetailSerializer(BusinessCodeSerializerMixin, serializers.ModelSerializer):
     """详情与保存用：含检验方式与检验项目。"""
 
     methods = QcPlanMethodSerializer(many=True, required=False)
@@ -115,11 +119,46 @@ class QcPlanDetailSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("同一检验方式只能配置一行")
         return value
 
-    def _save_children(self, plan, methods, items):
-        """保存子表。采用「整体覆盖」策略：先删后建，保证与前端提交一致。
+    def validate_category(self, category):
+        if (category is not None and not category.is_active
+                and (self.instance is None or category.pk != self.instance.category_id)):
+            raise serializers.ValidationError("不能选用已停用的方案分类")
+        return category
 
-        注意：质检单若已引用方案项，将来要改成按 id 增量更新；W2 阶段还没有单据引用。
-        """
+    def validate_items(self, items):
+        # 嵌套序列化器本身没有实例，由方案校验行归属并区分原引用和新引用。
+        existing = {item.pk: item for item in self.instance.items.all()} if self.instance else {}
+        seen = set()
+        errors = []
+        for item in items:
+            error = {}
+            item_id = item.get("id")
+            old = existing.get(item_id)
+            if item_id is not None:
+                if old is None:
+                    error["id"] = "该检验项目行不属于当前方案"
+                elif item_id in seen:
+                    error["id"] = "同一检验项目行不能重复提交"
+                seen.add(item_id)
+            library = item.get("item_library")
+            if library is not None and (old is None or library.pk != old.item_library_id):
+                if library.status != "ENABLED":
+                    error["item_library"] = "只能新增或改绑到已启用的检验项目"
+                else:
+                    # 只在新绑定时取默认快照；保留原绑定不会自动刷新标准。
+                    for field in ("name", "standard", "tool"):
+                        item.setdefault(field, getattr(library, field))
+            elif old is None and library is None:
+                for field in ("name", "standard"):
+                    if field not in item:
+                        error[field] = "手录检验项目时此字段必填"
+            errors.append(error)
+        if any(errors):
+            raise serializers.ValidationError(errors)
+        return items
+
+    def _save_children(self, plan, methods, items):
+        """列表仍是全量清单，但已有项目按 id 更新，避免重建导致丢失身份。"""
         if methods is not None:
             plan.methods.all().delete()
             for idx, m in enumerate(methods):
@@ -129,14 +168,25 @@ class QcPlanDetailSerializer(serializers.ModelSerializer):
                     extra=m.get("extra") or {}, remark=m.get("remark", ""), sort=idx,
                 )
         if items is not None:
-            plan.items.all().delete()
+            existing = {item.pk: item for item in QcItem.objects.filter(plan=plan)}
             for idx, it in enumerate(items):
-                QcItem.objects.create(
-                    plan=plan, name=it["name"], standard=it["standard"],
-                    tool=it.get("tool", ""), methods=it.get("methods") or [],
-                    remark=it.get("remark", ""), sort=idx,
-                )
+                changes = {key: value for key, value in it.items() if key != "id"}
+                changes["sort"] = idx
+                item_id = it.get("id")
+                if item_id is None:
+                    QcItem.objects.create(plan=plan, **changes)
+                else:
+                    item = existing.pop(item_id, None)
+                    if item is None:
+                        raise serializers.ValidationError({"items": "方案检验项目已变更，请刷新后重试"})
+                    for key, value in changes.items():
+                        setattr(item, key, value)
+                    item.save(update_fields=list(changes))
+            if existing:
+                QcItem.objects.filter(plan=plan, pk__in=existing).delete()
+            getattr(plan, "_prefetched_objects_cache", {}).pop("items", None)
 
+    @transaction.atomic
     def create(self, validated_data):
         methods = validated_data.pop("methods", [])
         items = validated_data.pop("items", [])
@@ -147,6 +197,7 @@ class QcPlanDetailSerializer(serializers.ModelSerializer):
         self._save_children(plan, methods, items)
         return plan
 
+    @transaction.atomic
     def update(self, instance, validated_data):
         methods = validated_data.pop("methods", None)
         items = validated_data.pop("items", None)

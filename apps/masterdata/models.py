@@ -9,7 +9,7 @@
 4. 编码支持自动生成也允许手改，唯一性由数据库约束保证。
 """
 from django.conf import settings
-from django.core.validators import RegexValidator
+from django.core.validators import MaxValueValidator, MinValueValidator, RegexValidator
 from django.db import models
 from simple_history.models import HistoricalRecords
 
@@ -211,3 +211,78 @@ class Material(models.Model):
             if tail.isdigit():
                 seq = int(tail) + 1
         return "%s%06d" % (head, seq)
+
+
+class DirectoryEntry(models.Model):
+    """本地业务档案的公共字段，不代表登录账户。"""
+
+    id = models.BigAutoField("主键", primary_key=True, db_comment="记录唯一标识")
+    code = models.CharField(
+        "编码", max_length=64, validators=[RegexValidator(
+            regex=r"^[A-Za-z0-9_\-.]{2,64}$",
+            message="编码只能包含字母、数字、下划线、中划线和小数点，长度 2-64",
+        )], db_comment="全局业务编码",
+    )
+    name = models.CharField("名称", max_length=128, db_comment="业务档案名称")
+    is_active = models.BooleanField("是否启用", default=True, db_comment="是否启用该业务档案")
+    remark = models.TextField("备注", blank=True, db_comment="档案补充说明")
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+",
+        verbose_name="创建人", db_comment="创建档案的系统操作人，不是业务人员自身",
+    )
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+",
+        verbose_name="更新人", db_comment="最近修改档案的系统操作人，不是业务人员自身",
+    )
+    created_at = models.DateTimeField("创建时间", auto_now_add=True, db_comment="记录创建时间")
+    updated_at = models.DateTimeField("更新时间", auto_now=True, db_comment="记录最近修改时间")
+
+    class Meta:
+        abstract = True
+        ordering = ["-id"]
+
+    def __str__(self):
+        return f"{self.code} {self.name}"
+
+
+class Personnel(DirectoryEntry):
+    """业务人员档案，与系统用户及角色无关联。"""
+
+    dept = models.ForeignKey(
+        "core.Dept", on_delete=models.PROTECT, null=True, blank=True, verbose_name="所属部门",
+        db_comment="人员所属部门；不授予任何系统权限",
+    )
+    position = models.CharField("岗位", max_length=128, blank=True, db_comment="岗位名称；不关联账号或权限角色")
+    phone = models.CharField("联系电话", max_length=32, blank=True, db_comment="人员工作联系电话")
+    email = models.EmailField("电子邮箱", blank=True, db_comment="人员工作电子邮箱")
+
+    class Meta(DirectoryEntry.Meta):
+        verbose_name = "人员档案"
+        verbose_name_plural = "人员档案"
+        db_table_comment = "人员业务主数据，独立于系统登录用户，不分配账号或权限"
+
+
+class Supplier(DirectoryEntry):
+    """本地供应商资料，不更改历史到货数据。"""
+
+    contact_name = models.CharField("联系人", max_length=64, blank=True, db_comment="供应商业务联系人姓名")
+    phone = models.CharField("联系电话", max_length=32, blank=True, db_comment="供应商业务联系电话")
+    email = models.EmailField("电子邮箱", blank=True, db_comment="供应商业务电子邮箱")
+    address = models.CharField("联系地址", max_length=255, blank=True, db_comment="供应商业务联系地址")
+    supplier_type = models.CharField("供应商类型", max_length=64, blank=True, db_comment="供应商类型文本，由业务维护")
+    tax_rate = models.DecimalField(
+        "税率（%）", max_digits=5, decimal_places=2, null=True, blank=True,
+        validators=[MinValueValidator(0), MaxValueValidator(100)],
+        db_comment="百分数表示的税率，例如 13 表示百分之十三；为空表示未维护",
+    )
+
+    class Meta(DirectoryEntry.Meta):
+        verbose_name = "供应商"
+        verbose_name_plural = "供应商"
+        db_table_comment = "供应商业务主数据，独立维护且不回写历史到货文本编码"
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(tax_rate__gte=0, tax_rate__lte=100) | models.Q(tax_rate__isnull=True),
+                name="ck_md_supplier_tax_rate",
+            ),
+        ]

@@ -20,9 +20,8 @@ function friendlyError(e: any): string {
 }
 
 async function submit() {
-  // 去首尾空格：输入法或复制粘贴很容易带上空格，导致密码校验失败
   const username = form.username.trim()
-  const password = form.password.trim()
+  const password = form.password
 
   if (!username || !password) {
     ElMessage.warning('请输入用户名与密码')
@@ -30,9 +29,10 @@ async function submit() {
   }
   loading.value = true
   try {
-    await store.login(username, password)
-    ElMessage.success('登录成功')
-    router.push('/home')
+    const result = await store.login(username, password)
+    form.password = ''
+    if (!result.user.must_change_password) ElMessage.success('登录成功')
+    await router.replace(result.user.must_change_password ? '/change-password' : '/home')
   } catch (e: any) {
     ElMessage.error(friendlyError(e))
   } finally {
@@ -61,7 +61,7 @@ async function submit() {
             v-model="form.username"
             placeholder="请输入用户名"
             size="large"
-            autocomplete="off"
+            autocomplete="username"
             spellcheck="false"
           />
         </el-form-item>

@@ -12,9 +12,7 @@ from apps.core.models import Dept, Menu, Role, User
 
 # 菜单清单：code 与前端路由一一对应
 MENUS = [
-    ("质检管理", "qc_plan", "/qc/plan", "设置", ["质检方案", "检验项目", "方案分类"]),
-    ("质检单", "qc_order", "/qc/order", "文档", ["过程检", "完工入库检", "采购入库检"]),
-    ("缺陷原因", "qc_defect", "/qc/defect", "警告", ["缺陷原因维护"]),
+    ("质检配置", "qc_plan", "/qc/plan", "设置", ["质检方案", "检验项目", "方案分类"]),
     ("报废管理", "qc_scrap", "/qc/scrap", "删除", ["报废确认", "废品管理"]),
     ("质量问题", "qc_problem", "/qc/problem", "消息", ["质量问题清单", "不合格品处理单"]),
     ("QA 稽核", "qc_audit", "/qc/audit", "审核", ["QA 模板", "过程稽核", "ECN", "ECR"]),
@@ -59,7 +57,8 @@ class Command(BaseCommand):
                 )
                 created_menus.append(m)
 
-        role_admin.menus.set(created_menus)
+        # 保留数据迁移或管理员后来添加的授权菜单。
+        role_admin.menus.add(*created_menus)
         role_inspector.menus.set([m for m in created_menus if m.code.startswith("qc_")])
 
         user, created = User.objects.get_or_create(

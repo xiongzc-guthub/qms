@@ -17,6 +17,7 @@ export interface UserInfo {
   phone: string
   email: string
   dept_name: string
+  must_change_password?: boolean
   role_names: string[]
   menu_codes: string[]
 }
@@ -34,6 +35,10 @@ export function login(username: string, password: string) {
 
 export function fetchMe() {
   return request.get<never, { code: number; data: { user: UserInfo; menus: MenuItem[] } }>('/auth/me')
+}
+
+export function changePassword(oldPassword: string, newPassword: string) {
+  return request.post('/auth/change-password', { old_password: oldPassword, new_password: newPassword })
 }
 
 export function logout() {

@@ -37,6 +37,9 @@ export const useUserStore = defineStore('user', {
       } catch (e) {
         // 令牌失效时忽略
       }
+      this.clearSession()
+    },
+    clearSession() {
       this.token = ''
       this.user = null
       this.menus = []

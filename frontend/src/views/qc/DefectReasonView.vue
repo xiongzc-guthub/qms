@@ -240,6 +240,7 @@
       <div class="qms-dialog-body">
         <div class="qms-cat-bar">
           <el-input v-model="catForm.name" placeholder="分类名称（必填）" style="width: 170px" />
+          <el-input v-model="catForm.code" placeholder="分类编码（自动，可改）" style="width: 167px" @input="catCodeRequest++" />
           <el-select
             v-model="catForm.suggestName"
             filterable
@@ -301,6 +302,7 @@
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { unwrapDetail } from '@/api/request'
+import { suggestBusinessCode } from '@/api/businessCode'
 import {
   ACTIVE_OPTIONS,
   SEVERITY_OPTIONS,
@@ -352,7 +354,16 @@ const catForm = reactive({
   name: '',
   parent: null as number | null,
   suggestName: '',
+  code: '',
 })
+let catCodeRequest = 0
+async function suggestCategoryCode() {
+  const request = ++catCodeRequest
+  try {
+    const code = await suggestBusinessCode('quality.defect-categories')
+    if (request === catCodeRequest && categoryVisible.value && !catForm.id) catForm.code = code
+  } catch { /* 留空由保存接口生成 */ }
+}
 
 const form = reactive<DefectReason>(emptyReason())
 
@@ -531,8 +542,8 @@ async function remove(row: DefectReason) {
 
 // ---- 分类管理 ----
 function openCategoryDialog() {
-  resetCatForm()
   categoryVisible.value = true
+  resetCatForm()
   loadTree()
 }
 
@@ -547,6 +558,8 @@ function resetCatForm() {
   catForm.name = ''
   catForm.parent = null
   catForm.suggestName = ''
+  catForm.code = ''
+  if (categoryVisible.value) void suggestCategoryCode()
 }
 
 function onSuggestChange(val: string) {
@@ -562,6 +575,7 @@ async function addCategory() {
     if (catForm.id) {
       await updateCategory(catForm.id, {
         name: catForm.name.trim(),
+        code: catForm.code.trim(),
         parent: catForm.parent,
         sort: 0,
         is_active: true,
@@ -570,6 +584,7 @@ async function addCategory() {
     } else {
       await createCategory({
         name: catForm.name.trim(),
+        code: catForm.code.trim(),
         parent: catForm.parent,
         sort: 0,
         is_active: true,
@@ -585,7 +600,9 @@ async function addCategory() {
 
 function editCategory(row: DefectCategory) {
   catForm.id = row.id
+  catCodeRequest++
   catForm.name = row.name
+  catForm.code = row.code ?? ''
   catForm.parent = row.parent
   catForm.suggestName = ''
 }

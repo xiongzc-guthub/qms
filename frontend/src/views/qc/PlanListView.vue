@@ -21,6 +21,7 @@
         <el-button @click="resetQuery">重置</el-button>
       </div>
       <div class="qms-toolbar__right">
+        <TableColumnSettings :settings="tableSettings" />
         <el-button type="primary" @click="openCreate">新增方案</el-button>
       </div>
     </div>
@@ -35,32 +36,16 @@
         stripe
         height="100%"
       >
-      <el-table-column prop="plan_no" label="方案编号" width="150" />
-        <el-table-column prop="name" label="方案名称" min-width="200" show-overflow-tooltip />
-        <el-table-column prop="category_name" label="方案分类" width="110" />
-        <el-table-column label="检验方式" min-width="180">
-          <template #default="{ row }">
-            <el-tag
-              v-for="m in row.method_names"
-              :key="m"
-              size="small"
-              type="info"
-              class="qms-tag-gap"
-            >
-              {{ m }}
-            </el-tag>
+        <el-table-column v-for="col in visibleColumns" :key="col.key" :prop="col.key" :label="col.label"
+          :width="col.width" :min-width="col.key === 'name' || col.key === 'method_names' ? 180 : 90" show-overflow-tooltip>
+          <template v-if="col.key === 'method_names'" #default="{ row }">
+            <el-tag v-for="m in row.method_names" :key="m" size="small" type="info" class="qms-tag-gap">{{ m }}</el-tag>
           </template>
-        </el-table-column>
-        <el-table-column prop="item_count" label="检验项目" width="90" align="center" />
-        <el-table-column label="序列号" width="80" align="center">
-          <template #default="{ row }">{{ row.need_serial ? '必填' : '不填' }}</template>
-        </el-table-column>
-        <el-table-column label="状态" width="90" align="center">
-          <template #default="{ row }">
+          <template v-else-if="col.key === 'need_serial'" #default="{ row }">{{ row.need_serial ? '必填' : '不填' }}</template>
+          <template v-else-if="col.key === 'status_label'" #default="{ row }">
             <el-tag :type="statusTagType(row.status)" size="small">{{ row.status_label }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="created_by_name" label="创建人" width="90" />
         <el-table-column label="操作" width="190" fixed="right">
           <template #default="{ row }">
             <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
@@ -108,7 +93,7 @@
           </el-form-item>
           <el-form-item label="方案分类">
             <el-select v-model="form.category" placeholder="请选择" clearable style="width: 260px">
-              <el-option v-for="c in categories" :key="c.id" :label="c.name" :value="c.id" />
+              <el-option v-for="c in categories" :key="c.id" :label="c.name + (c.is_active ? '' : '（停用）')" :value="c.id" :disabled="!c.is_active && c.id !== originalCategory" />
             </el-select>
           </el-form-item>
           <el-form-item label="默认单位">
@@ -180,6 +165,14 @@
           </el-table>
         </div>
 
+        <div class="qms-section">
+          <div class="qms-section__head">
+            <span class="qms-section__title">检验项目（{{ form.items.length }} 项）</span>
+            <el-button link type="primary" @click="itemsVisible = true">配置检验项目</el-button>
+          </div>
+          <p class="qms-section__hint">支持从项目库选取，也可手动添加；方案保存后才生效。</p>
+        </div>
+
         <!-- 首检触发条件 -->
         <div class="qms-section">
           <div class="qms-section__head">
@@ -201,10 +194,19 @@
     </el-dialog>
 
     <!-- 检验项目弹窗 -->
-    <el-dialog v-model="itemsVisible" title="配置检验项目" width="800px" top="8vh">
+    <el-dialog v-model="itemsVisible" title="配置检验项目" width="min(1100px, 96vw)" top="8vh" append-to-body :close-on-click-modal="false">
       <div class="qms-dialog-body">
-        <el-button type="primary" size="small" style="margin-bottom: 8px" @click="addItem">+ 添加检验项目</el-button>
+        <el-select id="plan-item-library-search" v-model="selectedLibraryId" filterable remote :remote-method="searchLibrary" :loading="libraryLoading"
+          placeholder="输入项目编码或名称搜索启用项目" style="width: 310px; margin-right: 8px" @visible-change="onLibraryOpen">
+          <el-option v-for="item in libraryOptions" :key="item.id" :label="`${item.code} · ${item.name}`" :value="item.id!" />
+        </el-select>
+        <el-button type="primary" :disabled="!selectedLibraryId" @click="addLibraryItem">加入方案</el-button>
+        <el-button @click="addItem">手动添加</el-button>
+        <p class="qms-section__hint">项目库的名称、标准和工具复制到方案后可调整；适用检验方式留空表示全部。</p>
         <el-table :data="form.items" class="qms-table" border size="small" height="420">
+          <el-table-column label="来源" width="130">
+            <template #default="{ row }">{{ row.item_library_code ?? (row.item_library ? `项目库 #${row.item_library}` : '手动录入') }}</template>
+          </el-table-column>
           <el-table-column label="检验项目" width="150">
             <template #default="{ row }">
               <el-input v-model="row.name" size="small" placeholder="如 外观" />
@@ -245,6 +247,10 @@
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { unwrapDetail } from '@/api/request'
+import { listQcItems, type QcItemLibrary } from '@/api/qcItem'
+import TableColumnSettings from '@/components/TableColumnSettings.vue'
+import { useTableColumns } from '@/composables/useTableColumns'
+import { useUserStore } from '@/stores/user'
 import {
   METHOD_OPTIONS,
   STANDARD_OPTIONS,
@@ -266,6 +272,26 @@ const saving = ref(false)
 const rows = ref<QcPlan[]>([])
 const total = ref(0)
 const categories = ref<PlanCategory[]>([])
+const originalCategory = ref<number | null>(null)
+const libraryOptions = ref<QcItemLibrary[]>([])
+const selectedLibraryId = ref<number>()
+const libraryLoading = ref(false)
+let libraryRequest = 0
+const userStore = useUserStore()
+const tableSettings = useTableColumns({
+  pageKey: 'qc-plan', accountKey: () => userStore.user?.username,
+  columns: [
+    { key: 'plan_no', label: '方案编号', width: 150 },
+    { key: 'name', label: '方案名称' },
+    { key: 'category_name', label: '方案分类', width: 110 },
+    { key: 'method_names', label: '检验方式' },
+    { key: 'item_count', label: '检验项目', width: 90 },
+    { key: 'need_serial', label: '序列号', width: 80 },
+    { key: 'status_label', label: '状态', width: 90 },
+    { key: 'created_by_name', label: '创建人', width: 120 },
+  ],
+})
+const { visibleColumns } = tableSettings
 
 const query = reactive({ keyword: '', category: null as number | null, status: '', page: 1, pageSize: 30 })
 
@@ -343,7 +369,9 @@ function onSizeChange() {
 }
 
 async function openCreate() {
-  Object.assign(form, emptyPlan())
+  Object.assign(form, emptyPlan(), { id: undefined, guide_file: undefined })
+  originalCategory.value = null
+  selectedLibraryId.value = undefined
   const tpl = await getTriggerTemplate()
   form.trigger_config = { ...tpl.data.config }
   triggerLabels.value = tpl.data.labels
@@ -359,6 +387,8 @@ async function openEdit(row: QcPlan) {
     Object.assign(form, detail)
     form.methods = detail.methods?.length ? detail.methods : emptyPlan().methods
     form.items = detail.items || []
+    originalCategory.value = detail.category
+    selectedLibraryId.value = undefined
     if (!Object.keys(form.trigger_config || {}).length) {
       const tpl = await getTriggerTemplate()
       form.trigger_config = { ...tpl.data.config }
@@ -379,7 +409,39 @@ function addMethod() {
 }
 
 function addItem() {
-  form.items.push({ name: '', standard: '', tool: '', methods: ['FIRST'], remark: '' })
+  form.items.push({ name: '', standard: '', tool: '', methods: [], remark: '' })
+}
+
+function onLibraryOpen(open: boolean) {
+  if (open && !selectedLibraryId.value) void searchLibrary('')
+}
+
+async function searchLibrary(keyword: string) {
+  const requestId = ++libraryRequest
+  libraryLoading.value = true
+  try {
+    const result = await listQcItems({ status: 'ENABLED', search: keyword.trim(), pageSize: 30 })
+    if (requestId === libraryRequest) libraryOptions.value = result.data.records
+  } catch {
+    if (requestId === libraryRequest) {
+      libraryOptions.value = []
+      ElMessage.error('读取检验项目库失败')
+    }
+  } finally {
+    if (requestId === libraryRequest) libraryLoading.value = false
+  }
+}
+
+function addLibraryItem() {
+  const item = libraryOptions.value.find((entry) => entry.id === selectedLibraryId.value)
+  if (!item?.id) return
+  if (form.items.some((row) => row.item_library === item.id)) {
+    ElMessage.warning('此项目已加入方案')
+    return
+  }
+  form.items.push({ item_library: item.id, item_library_code: item.code, name: item.name,
+    standard: item.standard, tool: item.tool, methods: [], remark: '' })
+  selectedLibraryId.value = undefined
 }
 
 function onGuideUploaded(resp: any) {

@@ -17,6 +17,8 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from .constants import CATEGORY_SUGGESTIONS, DEPT_SUGGESTIONS, SEVERITY_CHOICES
+from apps.business_codes.service import next_code as next_business_code
+
 from .models import DefectCategory, DefectReason
 from .serializers import (
     DefectCategorySerializer,
@@ -139,7 +141,7 @@ class DefectReasonViewSet(viewsets.ModelViewSet):
         return Response({
             "code": 0,
             "msg": "",
-            "data": {"code": DefectReason.next_code()},
+            "data": {"code": next_business_code("quality.defect-reasons")},
         })
 
     @extend_schema(summary="取严重程度、常用分类与责任部门下拉选项", responses=None)
