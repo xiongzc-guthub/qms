@@ -25,6 +25,13 @@ const router = createRouter({
           meta: { title: '工作台' },
         },
         {
+          // W2 质检方案
+          path: 'qc/plan',
+          name: 'qc-plan',
+          component: () => import('@/views/qc/PlanListView.vue'),
+          meta: { title: '质检方案' },
+        },
+        {
           // W1 阶段所有业务菜单都指向占位页，W2 起逐个替换为真实页面
           path: ':pathMatch(.*)*',
           name: 'placeholder',

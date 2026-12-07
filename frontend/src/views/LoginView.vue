@@ -9,19 +9,32 @@ const router = useRouter()
 const loading = ref(false)
 const form = reactive({ username: 'admin', password: '' })
 
+// 把后端的英文报错转成中文，避免用户看不懂到底哪一栏错了
+function friendlyError(e: any): string {
+  const raw = e?.response?.data?.detail || ''
+  if (!raw) return '登录失败，请检查网络或后端服务是否已启动'
+  const text = String(raw).toLowerCase()
+  if (text.includes('no active account')) return '用户名或密码错误（注意区分大小写）'
+  if (text.includes('inactive')) return '该账号已停用，请联系管理员'
+  return String(raw)
+}
+
 async function submit() {
-  if (!form.username || !form.password) {
+  // 去首尾空格：输入法或复制粘贴很容易带上空格，导致密码校验失败
+  const username = form.username.trim()
+  const password = form.password.trim()
+
+  if (!username || !password) {
     ElMessage.warning('请输入用户名与密码')
     return
   }
   loading.value = true
   try {
-    await store.login(form.username, form.password)
+    await store.login(username, password)
     ElMessage.success('登录成功')
     router.push('/home')
   } catch (e: any) {
-    const detail = e?.response?.data?.detail
-    ElMessage.error(detail || '用户名或密码错误')
+    ElMessage.error(friendlyError(e))
   } finally {
     loading.value = false
   }
@@ -42,9 +55,15 @@ async function submit() {
     </div>
     <div class="qms-login__panel">
       <div class="qms-login__title">账号登录</div>
-      <el-form label-position="top" @submit.prevent>
+      <el-form label-position="top" autocomplete="off" @submit.prevent>
         <el-form-item label="用户名">
-          <el-input v-model="form.username" placeholder="请输入用户名" size="large" />
+          <el-input
+            v-model="form.username"
+            placeholder="请输入用户名"
+            size="large"
+            autocomplete="off"
+            spellcheck="false"
+          />
         </el-form-item>
         <el-form-item label="密码">
           <el-input
@@ -53,6 +72,8 @@ async function submit() {
             placeholder="请输入密码"
             size="large"
             show-password
+            autocomplete="new-password"
+            spellcheck="false"
             @keyup.enter="submit"
           />
         </el-form-item>
@@ -65,6 +86,10 @@ async function submit() {
           登 录
         </el-button>
       </el-form>
+      <div style="margin-top: 16px; font-size: 12px; color: #989898; line-height: 1.8">
+        本地开发默认账号：admin / Admin@123456（A 大写）<br />
+        密码区分大小写，粘贴后请留意首尾是否带空格
+      </div>
     </div>
   </div>
 </template>
