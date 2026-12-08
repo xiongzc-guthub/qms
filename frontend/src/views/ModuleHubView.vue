@@ -62,7 +62,8 @@ watch([() => route.params.moduleCode, () => layout.editing], finishDrag)
 
     <section v-for="block in blocks" :key="block.code" class="module-hub__section" :aria-labelledby="`module-hub-${block.code}`">
       <h2 :id="`module-hub-${block.code}`" class="module-hub__title">{{ block.name }}</h2>
-      <ul class="module-hub__grid">
+      <p v-if="!block.children.length" class="module-hub__empty">未启用</p>
+      <ul v-else class="module-hub__grid">
         <li v-for="(item, index) in block.children" :key="item.id" class="module-hub__item"
           :class="{ 'is-dragging': dragging?.path === item.path, 'is-drop-target': dropTarget === item.path }"
           @dragover="allowDrop($event, block, item.path)" @drop="dropCard($event, block, item.path)">
@@ -96,10 +97,13 @@ watch([() => route.params.moduleCode, () => layout.editing], finishDrag)
   background: var(--el-bg-color);
 }
 
+.module-hub__empty { margin: 0; color: var(--el-text-color-secondary); font-size: 13px; }
+
 .module-hub__header {
   padding-inline: var(--module-hub-padding);
   border-bottom: 1px solid var(--el-border-color-light);
 }
+
 
 .module-hub__header h1 {
   display: inline-block;

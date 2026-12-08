@@ -169,14 +169,16 @@ async function closeOverflow(path: string, index: number) {
   flex: 1 1 0;
   min-width: 0;
   overflow: hidden;
+  /* 把搜索框前的空间留给页签，只保留必要的两侧间距。 */
+  padding-inline: 4px;
 }
 
 .capsule-tabs__track {
   display: flex;
-  flex: 1;
+  flex: 1 1 100%;
   min-width: 0;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
 }
 
 .capsule-tabs__measure {
@@ -198,13 +200,14 @@ async function closeOverflow(path: string, index: number) {
   height: 30px;
   gap: 4px;
   border: 0;
-  padding: 0 12px;
+  padding: 0 9px;
   font: inherit;
   font-size: 14px;
 }
 
 .qms-tab.tab-pill--more {
   justify-content: center;
+  margin-inline-start: auto;
   width: 34px;
   padding: 0;
   font-weight: 600;

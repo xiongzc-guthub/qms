@@ -3,6 +3,8 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import request, { unwrapDetail } from '@/api/request'
+import type { InspectionAttachmentScope } from '@/api/inspectionAttachments'
+import InspectionAttachmentDialog from '@/components/InspectionAttachmentDialog.vue'
 
 const endpoint = '/qc/incoming/inspections/'
 type Outcome = 'OK' | 'NG'
@@ -87,6 +89,8 @@ const reason = ref('')
 const saveError = ref('')
 const busy = ref(false)
 const invalidItemId = ref<number>()
+const attachmentVisible = ref(false)
+const attachmentTarget = ref<InspectionAttachmentScope & { itemName: string; sampleNumber: Sample['number'] }>()
 let listAbort: AbortController | undefined
 let detailAbort: AbortController | undefined
 let alive = true
@@ -98,7 +102,8 @@ const reentry = computed(() => !!sample.value && (isOutcome(sample.value.result)
 const dirty = computed(() => !!sample.value && (!!reason.value.trim() || (method.value?.items ?? []).some((item) => {
   const current = draft.value[item.id]
   const saved = sample.value?.results?.[item.id]
-  return (current?.value ?? '') !== (saved?.value ?? '') || (current?.result ?? '') !== (saved?.result ?? '')
+  return (item.value_type !== 'SELECT' && (current?.value ?? '') !== (saved?.value ?? ''))
+    || (item.value_type !== 'NUMERIC' && (current?.result ?? '') !== (saved?.result ?? ''))
 })))
 const sampleTotal = computed(() => detail.value?.methods.reduce((count, entry) => count + entry.samples.length, 0) ?? 0)
 const sampleRecorded = computed(() => detail.value?.methods.reduce((count, entry) => count + savedCount(entry), 0) ?? 0)
@@ -256,23 +261,43 @@ function orderRow({ row }: { row: Inspection }) { return row.id === detail.value
 function sampleRow({ row }: { row: Sample }) { return row.id === sampleId.value ? 'selected-row' : '' }
 function itemRow({ row }: { row: InspectItem }) { return row.id === invalidItemId.value ? 'invalid-row' : '' }
 
+function openAttachments(item: InspectItem) {
+  if (busy.value || !detail.value || !sample.value) return
+  attachmentTarget.value = { inspectionId: detail.value.id, sampleId: sample.value.id, itemId: item.id,
+    sampleNumber: sample.value.number, itemName: item.name }
+  attachmentVisible.value = true
+}
+watch([() => route.path, () => detail.value?.id, methodId, sampleId], () => { attachmentVisible.value = false })
+
 async function saveSample() {
   if (busy.value || locked.value || !detail.value || !sample.value || !method.value?.items.length) return
   const id = detail.value.id
   const target = sample.value.id
   saveError.value = ''
   invalidItemId.value = undefined
-  const results: Record<number, SavedReading> = {}
+  const results: Record<number, { value?: string; result?: Outcome }> = {}
   for (const item of method.value.items) {
     const entry = draft.value[item.id]
     const value = entry?.value.trim() ?? ''
-    const numeric = item.value_type === 'NUMERIC' && (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(value) || !Number.isFinite(Number(value)))
-    if (!entry || !value || !isOutcome(entry.result) || numeric) {
-      invalidItemId.value = item.id
-      saveError.value = numeric && value ? `「${item.name}」需要录入有效数值。` : `请填写「${item.name}」的实测值或描述，并选择 OK 或 NG。`
-      return
+    const outcome = entry?.result
+    if (item.value_type === 'NUMERIC' && /^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)$/.test(value)) {
+      results[item.id] = { value }
+      continue
     }
-    results[item.id] = { value, result: entry.result }
+    if (item.value_type === 'SELECT' && isOutcome(outcome)) {
+      results[item.id] = { result: outcome }
+      continue
+    }
+    if (item.value_type === 'TEXT' && value && isOutcome(outcome)) {
+      results[item.id] = { value, result: outcome }
+      continue
+    }
+    invalidItemId.value = item.id
+    saveError.value = item.value_type === 'NUMERIC' ? `请录入「${item.name}」的有效数值。`
+      : item.value_type === 'SELECT' ? `请选择「${item.name}」的 OK 或 NG。`
+        : item.value_type === 'TEXT' ? `请填写「${item.name}」的文本，并选择 OK 或 NG。`
+          : `「${item.name}」的判定方式无效。`
+    return
   }
   const reentryReason = reason.value.trim()
   if (reentry.value && !reentryReason) { saveError.value = '重录已保存样本时，必须填写重录原因。'; return }
@@ -410,8 +435,9 @@ async function completeInspection() {
                 <el-table-column label="上限" width="76"><template #default="{ row }">{{ text(row.upper_limit) }}</template></el-table-column>
                 <el-table-column label="实测值 / 描述" min-width="135">
                   <template #default="{ row }">
-                    <span v-if="locked">{{ text(draft[row.id]?.value) }} {{ row.unit }}</span>
-                    <el-input v-else-if="draft[row.id]" v-model="draft[row.id].value" :disabled="busy" maxlength="500" :inputmode="row.value_type === 'NUMERIC' ? 'decimal' : 'text'"
+                    <span v-if="row.value_type === 'SELECT'">{{ locked ? text(draft[row.id]?.value) : '—' }}</span>
+                    <span v-else-if="locked">{{ text(draft[row.id]?.value) }} {{ row.unit }}</span>
+                    <el-input v-else-if="draft[row.id] && ['NUMERIC', 'TEXT'].includes(row.value_type)" v-model="draft[row.id].value" :disabled="busy" maxlength="500" :inputmode="row.value_type === 'NUMERIC' ? 'decimal' : 'text'"
                       :aria-label="`${row.name}实测值或描述`" size="small" :placeholder="row.value_type === 'NUMERIC' ? '录入数值' : '录入描述'">
                       <template v-if="row.unit" #suffix>{{ row.unit }}</template>
                     </el-input>
@@ -420,14 +446,23 @@ async function completeInspection() {
                 <el-table-column label="点检结果" width="125">
                   <template #default="{ row }">
                     <el-tag v-if="locked" :type="tone(draft[row.id]?.result)" size="small">{{ label(draft[row.id]?.result) }}</el-tag>
-                    <el-radio-group v-else-if="draft[row.id]" v-model="draft[row.id].result" :disabled="busy" :aria-label="`${row.name}点检结果`" size="small">
+                    <template v-else-if="row.value_type === 'NUMERIC'">
+                      <el-tag v-if="draft[row.id]?.value === sample.results?.[row.id]?.value && isOutcome(sample.results?.[row.id]?.result)"
+                        :type="tone(sample.results?.[row.id]?.result)" size="small">{{ sample.results?.[row.id]?.result }}</el-tag>
+                      <span v-else class="muted">{{ row.lower_limit == null && row.upper_limit == null ? '未配置限值' : '待自动判定' }}</span>
+                    </template>
+                    <el-radio-group v-else-if="draft[row.id] && ['SELECT', 'TEXT'].includes(row.value_type)" v-model="draft[row.id].result" :disabled="busy" :aria-label="`${row.name}点检结果`" size="small">
                       <el-radio-button value="OK">OK</el-radio-button><el-radio-button value="NG">NG</el-radio-button>
                     </el-radio-group>
                   </template>
                 </el-table-column>
+                <el-table-column label="附件" width="82" fixed="right">
+                  <template #default="{ row }">
+                    <el-button link type="primary" :disabled="busy" :aria-label="`${row.name}附件`" @click.stop="openAttachments(row)">附件</el-button>
+                  </template>
+                </el-table-column>
                 <template #empty>该方法没有配置点检项目。</template>
               </el-table>
-              <p v-if="!locked && method.items.some((item) => item.value_type === 'NUMERIC')" class="measurement-note muted">数值超出上下限时，保存后自动判为 NG。</p>
               <form v-if="!locked && method.items.length" class="sample-actions" @submit.prevent="saveSample">
                 <el-input v-if="reentry" v-model="reason" :disabled="busy" aria-label="重录原因" placeholder="重录原因（必填）" maxlength="500" />
                 <el-button type="primary" native-type="submit" :loading="busy" :disabled="reentry && !dirty">
@@ -449,6 +484,8 @@ async function completeInspection() {
         </div>
       </footer>
     </section>
+    <InspectionAttachmentDialog v-if="attachmentTarget" v-model="attachmentVisible" :scope="attachmentTarget"
+      :sample-number="attachmentTarget.sampleNumber" :item-name="attachmentTarget.itemName" :readonly="locked" />
   </div>
 </template>
 

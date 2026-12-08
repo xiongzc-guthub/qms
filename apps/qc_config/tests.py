@@ -9,7 +9,7 @@ from .models import CheckMethod, InspectionCategory, ProcessScrapRule, ProcessSt
 
 class QcConfigApiTests(APITestCase):
     def setUp(self):
-        self.client.force_authenticate(user=get_user_model()(username="qc-config-tester"))
+        self.client.force_authenticate(user=get_user_model().objects.create_user(username="qc-config-tester", is_superuser=True))
 
     def list_url(self, resource):
         return reverse(f"{resource}-list")
@@ -37,21 +37,22 @@ class QcConfigApiTests(APITestCase):
             ("scrap-attribute", ScrapAttribute),
         ):
             with self.subTest(resource=resource):
-                created = self.post(resource, {"name": "  示例条目  "})
+                owner = {"work_type": "PROCESS"} if resource == "inspection-category" else {}
+                created = self.post(resource, {**owner, "name": "  示例条目  "})
                 self.assertEqual(created.status_code, 201, created.data)
                 self.assertEqual(created.data["name"], "示例条目")
                 self.assertTrue(created.data["code"])
                 self.assertTrue(created.data["is_active"])
-                second = self.post(resource, {"name": "第二条"})
+                second = self.post(resource, {**owner, "name": "第二条"})
                 self.assertEqual(second.status_code, 201, second.data)
                 self.assertNotEqual(created.data["code"], second.data["code"])
-                self.assertEqual(self.post(resource, {"name": "  "}).status_code, 400)
-                self.assertEqual(self.post(resource, {"name": "示例条目"}).status_code, 400)
+                self.assertEqual(self.post(resource, {**owner, "name": "  "}).status_code, 400)
+                self.assertEqual(self.post(resource, {**owner, "name": "示例条目"}).status_code, 400)
                 manual_code = f"MANUAL-{resource.upper()}"
-                manual = self.post(resource, {"name": "有编码", "code": manual_code})
+                manual = self.post(resource, {**owner, "name": "有编码", "code": manual_code})
                 self.assertEqual(manual.status_code, 201, manual.data)
                 self.assertEqual(manual.data["code"], manual_code)
-                self.assertEqual(self.post(resource, {"name": "编码重复", "code": manual_code}).status_code, 400)
+                self.assertEqual(self.post(resource, {**owner, "name": "编码重复", "code": manual_code}).status_code, 400)
                 changed = self.patch(resource, created.data["id"], {"is_active": False})
                 self.assertEqual(changed.status_code, 200, changed.data)
                 self.assertEqual(changed.data["code"], created.data["code"])
@@ -62,7 +63,7 @@ class QcConfigApiTests(APITestCase):
                 self.assertFalse(model.objects.filter(pk=created.data["id"]).exists())
 
     def test_code_can_be_changed_but_not_reused_across_config_tables(self):
-        category = self.post("inspection-category", {"name": "首检", "code": "SHARED-CODE"})
+        category = self.post("inspection-category", {"name": "首检", "code": "SHARED-CODE", "work_type": "PROCESS"})
         self.assertEqual(category.status_code, 201, category.data)
         duplicate = self.post("check-method", {"name": "目视", "code": "SHARED-CODE"})
         self.assertEqual(duplicate.status_code, 400, duplicate.data)
@@ -71,6 +72,25 @@ class QcConfigApiTests(APITestCase):
         self.assertEqual(changed.status_code, 200, changed.data)
         self.assertEqual(changed.data["code"], "NEW-CODE")
         self.assertEqual(InspectionCategory.objects.get(pk=category.data["id"]).code, "NEW-CODE")
+
+    def test_work_type_explicit_separation_and_locked_reference(self):
+        from apps.qc_iqc.models import IqcSamplingRatio
+        from apps.qc_order.models import ProcessSamplingItem
+        from apps.qc_order.process_standards import inspection_categories
+
+        self.assertEqual(self.post('inspection-category', {'name': '缺归属'}).status_code, 400)
+        incoming = self.post('inspection-category', {'name': '来料归属', 'work_type': 'INCOMING'}).data
+        shipment = self.post('inspection-category', {'name': '发货归属', 'work_type': 'SHIPMENT'}).data
+        IqcSamplingRatio.objects.create(category_id=incoming['id'], ratio_percent=20, code='RATIO-CATEGORY-LOCK')
+        denied = self.patch('inspection-category', incoming['id'], {'work_type': 'TRANSFER'})
+        self.assertEqual(denied.status_code, 400, denied.data)
+        self.assertIn('work_type', denied.data)
+        url = self.list_url('inspection-category')
+        self.assertEqual([r['id'] for r in self.client.get(url, {'scope': 'iqc'}).data['data']['records']], [incoming['id']])
+        self.assertEqual([r['id'] for r in self.client.get(url, {'scope': 'pqc'}).data['data']['records']], [shipment['id']])
+        shipment_type = ProcessSamplingItem.InspectionType.SHIPMENT
+        self.assertTrue(inspection_categories(inspection_type=shipment_type).filter(pk=shipment['id']).exists())
+        self.assertFalse(inspection_categories(inspection_type='PROCESS').filter(pk=shipment['id']).exists())
 
     def test_local_process_pagination_and_search_filter(self):
         generated = self.post("process-step", {"name": "自动编号工序"})

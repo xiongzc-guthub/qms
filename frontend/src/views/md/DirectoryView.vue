@@ -85,8 +85,9 @@
         <el-alert v-if="editorError" :title="editorError" type="error" show-icon :closable="false" class="editor-alert" />
         <el-form :model="form" label-width="112px" :disabled="saving" @submit.prevent="save">
           <el-form-item :label="config.codeLabel" prop="code" :error="fieldErrors.code">
-            <el-input :model-value="form.code" :maxlength="64" @update:model-value="setCode" />
-            <div v-if="!fieldErrors.code" class="field-note" role="status">{{ codeHint }}</div>
+            <el-input :model-value="form.code" :maxlength="64" :readonly="!personnel && supplierCodeLocked" @update:model-value="setCode" />
+            <div v-if="!fieldErrors.code && (personnel || codeState === 'loading' || codeState === 'failed')"
+              class="field-note" role="status">{{ codeHint }}</div>
           </el-form-item>
           <el-form-item :label="config.nameLabel" prop="name" required :error="fieldErrors.name">
             <el-input v-model="form.name" :maxlength="128" @input="clearFieldError('name')" />
@@ -103,7 +104,13 @@
           <el-form-item v-for="field in config.fields" :key="field.key" :label="field.label" :prop="field.key" :error="fieldErrors[field.key]">
             <el-input v-model="form[field.key]" :type="field.type ?? 'text'" :maxlength="field.maxlength" :rows="2"
               :inputmode="field.key === 'tax_rate' ? 'decimal' : undefined" @input="clearFieldError(field.key)" />
-            <div v-if="field.key === 'tax_rate'" class="field-note">填写 0 至 100 的百分数，如 13 表示 13%；最多两位小数，可留空。</div>
+          </el-form-item>
+          <el-form-item v-if="!personnel" label="报价标志" prop="quotation_enabled" :error="fieldErrors.quotation_enabled">
+            <el-select v-model="form.quotation_enabled" class="supplier-quotation" @change="clearFieldError('quotation_enabled')">
+              <el-option label="未维护" value="unset" />
+              <el-option label="是" value="yes" />
+              <el-option label="否" value="no" />
+            </el-select>
           </el-form-item>
           <el-form-item label="启停状态" prop="is_active" :error="fieldErrors.is_active">
             <el-switch v-model="form.is_active" active-text="启用" inactive-text="停用" @change="clearFieldError('is_active')" />
@@ -135,7 +142,7 @@ type Dept = { id: number; name: string; is_active?: boolean; children?: Dept[] }
 type DeptOption = { id: number; label: string; disabled?: boolean }
 type Column = TableColumnDefinition & { minWidth?: number }
 type EditorForm = ReturnType<typeof newForm>
-type TextKey = Exclude<keyof EditorForm, 'dept' | 'is_active'>
+type TextKey = Exclude<keyof EditorForm, 'dept' | 'is_active' | 'quotation_enabled'>
 type Field = { key: TextKey; label: string; type?: 'textarea'; maxlength?: number }
 const endpoints = { personnel: '/md/personnel/', suppliers: '/md/suppliers/' } as const
 const basicColumns: Column[] = [
@@ -164,13 +171,23 @@ const configs = {
     columns: [
       { key: 'code', label: '供应商编号', minWidth: 132 }, { key: 'name', label: '供应商名称', minWidth: 160 },
       { key: 'address', label: '联系地址', minWidth: 170 }, { key: 'tax_rate', label: '税率', width: 90 },
-      { key: 'supplier_type', label: '供应商类型', minWidth: 125 }, ...basicColumns,
+      { key: 'supplier_type', label: '供应商类型', minWidth: 125 },
+      { key: 'payment_terms', label: '付款条件', minWidth: 125 },
+      { key: 'settlement_method', label: '结算方式', minWidth: 125 },
+      { key: 'bank_name', label: '开户行', minWidth: 150, visible: false },
+      { key: 'order_acceptance_method', label: '供应商接单方式', minWidth: 135 },
+      { key: 'quotation_enabled', label: '报价标志', width: 100 }, ...basicColumns,
       { key: 'contact_name', label: '联系人', minWidth: 105, visible: false }, { key: 'phone', label: '联系电话', minWidth: 115, visible: false },
     ] as Column[],
     fields: [
       { key: 'address', label: '联系地址', maxlength: 255 }, { key: 'tax_rate', label: '税率（%）' },
       { key: 'supplier_type', label: '供应商类型', maxlength: 64 }, { key: 'contact_name', label: '联系人', maxlength: 64 },
-      ...contactFields, remarkField,
+      ...contactFields,
+      { key: 'payment_terms', label: '付款条件', maxlength: 128 },
+      { key: 'settlement_method', label: '结算方式', maxlength: 128 },
+      { key: 'bank_name', label: '开户行', maxlength: 255 },
+      { key: 'order_acceptance_method', label: '供应商接单方式', maxlength: 128 },
+      remarkField,
     ] as Field[],
   },
 } as const
@@ -238,6 +255,7 @@ function cellText(row: DirectoryRow, key: string) {
     return Number.isNaN(date.getTime()) ? '—' : dateFormat.format(date)
   }
   if (key === 'tax_rate' && value != null && value !== '') return `${text(value)}%`
+  if (key === 'quotation_enabled') return value === true ? '是' : value === false ? '否' : '未维护'
   if (key === 'dept_name' && row.dept == null) return '未分配'
   return text(value) || '—'
 }
@@ -339,14 +357,20 @@ const flattenedDepts = computed(() => {
   return options
 })
 
+const nullableSupplierText = ['payment_terms', 'settlement_method', 'bank_name', 'order_acceptance_method'] as const
+const nullableTextFields = new Set<string>(['tax_rate', ...nullableSupplierText])
+type QuotationState = 'unset' | 'yes' | 'no'
+const quotationValue: Record<QuotationState, boolean | null> = { unset: null, yes: true, no: false }
 function newForm() {
   return { code: '', name: '', dept: null as number | null, position: '', phone: '', email: '', address: '', tax_rate: '',
-    supplier_type: '', contact_name: '', remark: '', is_active: true }
+    supplier_type: '', contact_name: '', remark: '', is_active: true, payment_terms: '', settlement_method: '',
+    bank_name: '', order_acceptance_method: '', quotation_enabled: 'unset' as QuotationState }
 }
 const form = reactive(newForm())
 const baseline = reactive(newForm())
 const editorVisible = ref(false)
 const editingId = ref<number | null>(null)
+const supplierCodeLocked = ref(false)
 const editingDeptName = ref('')
 const editorError = ref('')
 const fieldErrors = reactive<Record<string, string>>({})
@@ -372,6 +396,7 @@ function fillForm(row?: DirectoryRow) {
     for (const key of ['code', 'name', ...config.value.fields.map((field) => field.key)] as TextKey[]) values[key] = text(row[key])
     values.dept = typeof row.dept === 'number' ? row.dept : null
     values.is_active = row.is_active
+    values.quotation_enabled = row.quotation_enabled === true ? 'yes' : row.quotation_enabled === false ? 'no' : 'unset'
     editingDeptName.value = text(row.dept_name)
   }
   Object.assign(form, values)
@@ -382,6 +407,7 @@ function openEditor(row?: DirectoryRow) {
   const current = endpoint.value
   const seq = ++editorSeq
   editingId.value = row?.id ?? null
+  supplierCodeLocked.value = !personnel.value && Boolean(text(row?.mes_source_id))
   editingDeptName.value = ''
   codeTouched.value = false
   codeState.value = 'idle'
@@ -415,6 +441,7 @@ function validateForm() {
 function writePayload() {
   const keys: (keyof EditorForm)[] = ['code', 'name', 'is_active', ...config.value.fields.map((field) => field.key)]
   if (personnel.value) keys.push('dept')
+  else keys.push('quotation_enabled')
   const payload: Data = {}
   for (const key of keys) {
     const raw = form[key]
@@ -422,7 +449,10 @@ function writePayload() {
     const value = typeof raw === 'string' ? raw.trim() : raw
     const old = typeof before === 'string' ? before.trim() : before
     if (key === 'code' && !value) continue
-    if (editingId.value === null || value !== old) payload[key] = key === 'tax_rate' ? value || null : value
+    if (editingId.value === null || value !== old) {
+      payload[key] = key === 'quotation_enabled' ? quotationValue[form.quotation_enabled]
+        : nullableTextFields.has(key) ? value || null : value
+    }
   }
   return payload
 }
@@ -523,7 +553,7 @@ h2 { font-size: var(--el-font-size-base); }
 .feedback { margin: 0; padding: var(--space-2); white-space: normal; color: var(--el-text-color-secondary); line-height: 1.45; }
 .directory-editor { max-height: 63dvh; overflow-y: auto; padding: var(--space-1); }
 .editor-alert { margin-bottom: var(--space-3); }
-.department-select { width: 100%; }
+.department-select, .supplier-quotation { width: 100%; }
 .field-note { flex-basis: 100%; margin-top: var(--space-1); font-size: var(--el-font-size-small); color: var(--el-text-color-secondary); line-height: 1.45; }
 .directory-page :focus-visible, .directory-editor :focus-visible { outline: 2px solid var(--el-color-primary-dark-2); outline-offset: -2px; }
 .directory-page :deep(button:disabled), .directory-editor :deep(button:disabled) { cursor: not-allowed; opacity: 0.55; }

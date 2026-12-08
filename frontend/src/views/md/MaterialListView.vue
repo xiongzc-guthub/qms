@@ -5,7 +5,7 @@
       <div class="qms-toolbar__left">
         <el-input
           v-model="query.keyword"
-          placeholder="物料编码 / 名称 / 规格"
+          placeholder="编码 / 名称 / 规格 / 型号 / 分类"
           clearable
           style="width: 210px"
           @keyup.enter="search"
@@ -22,50 +22,21 @@
       </div>
       <div class="qms-toolbar__right">
         <el-button @click="openCategoryDialog">分类管理</el-button>
-        <el-button type="primary" @click="openCreate">新增物料</el-button>
+        <el-button type="primary" @click="openCreate">新增产品</el-button>
       </div>
     </div>
 
-    <!-- 主体：左分类树 + 右列表 -->
     <div class="qms-split">
-      <div class="qms-split__aside">
-        <div class="qms-aside__title">物料分类</div>
-        <el-tree
-          ref="treeRef"
-          :data="treeData"
-          :props="{ label: 'name', children: 'children' }"
-          node-key="id"
-          highlight-current
-          default-expand-all
-          :expand-on-click-node="false"
-          @node-click="onCategoryClick"
-        >
-          <template #default="{ data }">
-            <span class="qms-tree-node">
-              <span>{{ data.name }}</span>
-              <span v-if="data.material_count" class="qms-tree-count">{{ data.material_count }}</span>
-            </span>
-          </template>
-        </el-tree>
-        <el-button link type="primary" style="margin-top: 8px" @click="clearCategory">显示全部</el-button>
-      </div>
-
       <div class="qms-split__main">
         <el-table v-loading="loading" :data="rows" class="qms-table" border stripe height="100%">
-          <el-table-column prop="code" label="物料编码" width="130" />
-          <el-table-column prop="name" label="物料名称" min-width="170" show-overflow-tooltip />
-          <el-table-column prop="material_type_label" label="类型" width="90" />
-          <el-table-column prop="spec" label="规格型号" min-width="150" show-overflow-tooltip />
-          <el-table-column prop="category_name" label="分类" min-width="160" show-overflow-tooltip />
-          <el-table-column prop="unit" label="单位" width="70" align="center" />
-          <el-table-column label="质量标记" width="170">
-            <template #default="{ row }">
-              <el-tag v-if="row.is_free_pass" size="small" type="info">免检</el-tag>
-              <el-tag v-if="row.is_key_part" size="small" type="danger" class="qms-tag-gap">关键件</el-tag>
-              <el-tag v-if="row.need_serial" size="small" type="warning" class="qms-tag-gap">序列号</el-tag>
-              <span v-if="!row.is_free_pass && !row.is_key_part && !row.need_serial" style="color: #c0c4cc">--</span>
-            </template>
+          <el-table-column prop="code" label="产品编码" width="140" />
+          <el-table-column prop="name" label="产品名称" min-width="200" show-overflow-tooltip />
+          <el-table-column prop="spec" label="规格" min-width="135" show-overflow-tooltip />
+          <el-table-column prop="mes_model" label="型号" min-width="110" show-overflow-tooltip />
+          <el-table-column label="分类" min-width="120" show-overflow-tooltip>
+            <template #default="{ row }">{{ productCategory(row) }}</template>
           </el-table-column>
+          <el-table-column prop="unit" label="基础单位" width="95" align="center" />
           <el-table-column label="状态" width="80" align="center">
             <template #default="{ row }">
               <el-tag :type="row.status === 'ENABLED' ? 'success' : 'info'" size="small">
@@ -73,17 +44,18 @@
               </el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="操作" width="160" fixed="right">
+          <el-table-column label="操作" width="175" fixed="right">
             <template #default="{ row }">
+              <el-button link type="primary" @click="openMesDetail(row)">查看</el-button>
               <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
               <el-button link type="primary" @click="toggle(row)">
                 {{ row.status === 'ENABLED' ? '停用' : '启用' }}
               </el-button>
-              <el-button link type="danger" @click="remove(row)">删除</el-button>
+              <el-button v-if="!row.mes_source_id" link type="danger" @click="remove(row)">删除</el-button>
             </template>
           </el-table-column>
           <template #empty>
-            <div style="padding: 24px 0; color: #989898">暂无物料，点击右上角「新增物料」开始维护</div>
+            <div style="padding: 24px 0; color: #989898">暂无物料</div>
           </template>
         </el-table>
 
@@ -101,10 +73,21 @@
       </div>
     </div>
 
+    <el-drawer v-model="mesVisible" title="产品定义" size="min(760px, 95vw)" destroy-on-close>
+      <div v-loading="mesLoading" style="min-height: 140px">
+        <el-alert v-if="mesError" title="读取产品定义失败" type="error" :closable="false" show-icon />
+        <el-descriptions v-else-if="mesDetail" :column="2" size="small" border>
+          <el-descriptions-item v-for="(value, label) in productValues(mesDetail)" :key="label" :label="label">
+            {{ formatMesValue(value) }}
+          </el-descriptions-item>
+        </el-descriptions>
+      </div>
+    </el-drawer>
+
     <!-- 物料编辑弹窗 -->
     <el-dialog
       v-model="dialogVisible"
-      :title="form.id ? '编辑物料' : '新增物料'"
+      :title="form.id ? '编辑产品' : '新增产品'"
       width="800px"
       top="6vh"
       :close-on-click-modal="false"
@@ -113,14 +96,14 @@
       <div class="qms-dialog-body">
         <el-form ref="formRef" :model="form" :rules="rules" label-width="140px" label-position="right">
           <div class="qms-form-group">标识信息</div>
-          <el-form-item label="物料编码" prop="code">
-            <el-input v-model="form.code" style="width: 260px" placeholder="自动生成，可修改">
+          <el-form-item label="产品编码" prop="code">
+            <el-input v-model="form.code" :readonly="Boolean(form.mes_source_id)" style="width: 260px" placeholder="自动生成，可修改">
               <template #append>
                 <el-button v-if="!form.id" @click="regenCode">重新生成</el-button>
               </template>
             </el-input>
           </el-form-item>
-          <el-form-item label="物料名称" prop="name">
+          <el-form-item label="产品名称" prop="name">
             <el-input v-model="form.name" style="width: 460px" placeholder="如 6 寸蓝宝石晶片" />
           </el-form-item>
           <el-form-item label="物料类型" prop="material_type">
@@ -128,7 +111,10 @@
               <el-option v-for="t in materialTypes" :key="t.value" :label="t.label" :value="t.value" />
             </el-select>
           </el-form-item>
-          <el-form-item label="物料分类">
+          <el-form-item v-if="form.mes_source_id" label="分类">
+            <span>{{ mesEditCategory || '—' }}</span>
+          </el-form-item>
+          <el-form-item v-else label="分类">
             <el-tree-select
               v-model="form.category"
               :data="treeData"
@@ -140,71 +126,21 @@
               placeholder="请选择分类"
             />
           </el-form-item>
-          <el-form-item label="规格型号">
+          <el-form-item label="规格">
             <el-input v-model="form.spec" style="width: 460px" placeholder="如 Φ150mm × 0.5mm" />
           </el-form-item>
           <el-form-item label="图号">
             <el-input v-model="form.drawing_no" style="width: 260px" placeholder="可空" />
           </el-form-item>
-          <el-form-item label="品牌/厂牌">
-            <el-input v-model="form.brand" style="width: 260px" placeholder="可空" />
-          </el-form-item>
-
-          <div class="qms-form-group">计量信息</div>
-          <el-form-item label="基本单位">
+          <el-form-item label="基础单位">
             <el-select v-model="form.unit" filterable allow-create default-first-option style="width: 180px">
               <el-option v-for="u in units" :key="u" :label="u" :value="u" />
             </el-select>
           </el-form-item>
-          <el-form-item label="单位换算">
-            <el-input v-model="form.unit_convert" style="width: 320px" placeholder="如 1 卷 = 100 片，可空" />
-          </el-form-item>
-          <el-form-item label="净重(kg)">
-            <el-input-number v-model="form.net_weight" :precision="6" :controls="false" style="width: 160px" />
-          </el-form-item>
-          <el-form-item label="毛重(kg)">
-            <el-input-number v-model="form.gross_weight" :precision="6" :controls="false" style="width: 160px" />
-          </el-form-item>
-
-          <div class="qms-form-group">质量属性</div>
-          <el-form-item label="是否免检">
-            <el-switch v-model="form.is_free_pass" />
-            <span class="qms-hint">开启后来料不开发检验单，直接入库</span>
-          </el-form-item>
-          <el-form-item label="是否关键件">
-            <el-switch v-model="form.is_key_part" />
-            <span class="qms-hint">关键件不合格须走升级处理</span>
-          </el-form-item>
-          <el-form-item label="是否需序列号">
-            <el-switch v-model="form.need_serial" />
-            <span class="qms-hint">检验时须录入单件序列号</span>
-          </el-form-item>
-          <el-form-item label="AQL 等级">
-            <el-select v-model="form.aql_level" clearable allow-create filterable style="width: 180px" placeholder="可空">
-              <el-option v-for="a in ['0.4', '0.65', '1.0', '1.5', '2.5', '4.0']" :key="a" :label="a" :value="a" />
-            </el-select>
-          </el-form-item>
-          <el-form-item label="保质期天数">
-            <el-input-number v-model="form.shelf_life_days" :min="0" style="width: 160px" />
-            <span class="qms-hint">无保质期留空</span>
-          </el-form-item>
-          <el-form-item label="默认质检方案">
-            <el-select v-model="form.default_plan" clearable filterable style="width: 320px" placeholder="可空">
-              <el-option v-for="p in plans" :key="p.id" :label="`${p.plan_no} ${p.name}`" :value="p.id" />
-            </el-select>
-          </el-form-item>
-
-          <div class="qms-form-group">管理信息</div>
           <el-form-item label="状态">
             <el-select v-model="form.status" style="width: 160px">
               <el-option v-for="s in STATUS_OPTIONS" :key="s.value" :label="s.label" :value="s.value" />
             </el-select>
-          </el-form-item>
-          <el-form-item label="生效日期">
-            <el-date-picker v-model="form.effective_date" type="date" value-format="YYYY-MM-DD" style="width: 180px" />
-          </el-form-item>
-          <el-form-item label="失效日期">
-            <el-date-picker v-model="form.expire_date" type="date" value-format="YYYY-MM-DD" style="width: 180px" />
           </el-form-item>
           <el-form-item label="备注">
             <el-input v-model="form.remark" type="textarea" :rows="2" style="width: 460px" />
@@ -285,23 +221,62 @@ import {
   type Material,
   type MaterialCategory,
 } from '@/api/masterdata'
-import { listPlans, type QcPlan } from '@/api/qcPlan'
+import { MES_GROUPS, formatMesValue, type MesMaterial } from '@/api/material'
 
 const loading = ref(false)
 const saving = ref(false)
-const rows = ref<Material[]>([])
+const rows = ref<MesMaterial[]>([])
+const mesVisible = ref(false)
+const mesLoading = ref(false)
+const mesError = ref(false)
+const mesDetail = ref<MesMaterial>()
+const mesEditCategory = ref('')
+let mesDetailRequest = 0
+
+function productCategory(row: MesMaterial) {
+  return row.mes_category || row.category_name || '—'
+}
+
+function productValues(detail: MesMaterial) {
+  const fields = MES_GROUPS.find(group => group.key === 'basic')!.fields
+  const basic = detail.mes_definition?.basic ?? {}
+  const result: Record<string, Parameters<typeof formatMesValue>[0]> = {
+    产品编码: detail.code, 产品名称: detail.name, 分类: productCategory(detail), 来源类型: detail.mes_source_type,
+    规格: detail.spec, 型号: detail.mes_model, 图号: detail.drawing_no, 备注: detail.remark,
+  }
+  for (const [key, label] of Object.entries(fields)) {
+    result[label] = key === 'base_unit' ? detail.unit : basic[key]
+  }
+  return result
+}
+
+async function openMesDetail(row: MesMaterial) {
+  if (!row.id) return
+  const request = ++mesDetailRequest
+  mesVisible.value = true
+  mesDetail.value = undefined
+  mesError.value = false
+  mesLoading.value = true
+  try {
+    const detail = unwrapDetail<MesMaterial>(await getMaterial(row.id))
+    if (request === mesDetailRequest) mesDetail.value = detail
+  } catch {
+    if (request === mesDetailRequest) mesError.value = true
+  } finally {
+    if (request === mesDetailRequest) mesLoading.value = false
+  }
+}
+
 const total = ref(0)
 const treeData = ref<MaterialCategory[]>([])
 const flatCategories = ref<MaterialCategory[]>([])
 const materialTypes = ref(MATERIAL_TYPE_OPTIONS)
 const units = ref<string[]>(['Pcs'])
-const plans = ref<QcPlan[]>([])
 
 const query = reactive({
   keyword: '',
   material_type: '',
   status: '',
-  category_tree: null as number | null,
   page: 1,
   pageSize: 30,
 })
@@ -309,7 +284,6 @@ const query = reactive({
 const dialogVisible = ref(false)
 const categoryVisible = ref(false)
 const formRef = ref()
-const treeRef = ref()
 
 const catForm = reactive({ id: null as number | null, name: '', code: '', parent: null as number | null })
 let catCodeRequest = 0
@@ -325,10 +299,12 @@ function openCategoryDialog() {
   resetCatForm()
 }
 
-const form = reactive<Material>(emptyMaterial())
+const form = reactive<Material & { mes_source_id?: string | null }>(emptyMaterial())
 
-function emptyMaterial(): Material {
+function emptyMaterial(): Material & { mes_source_id?: string | null } {
   return {
+    id: undefined,
+    mes_source_id: null,
     code: '',
     name: '',
     material_type: 'RAW',
@@ -369,7 +345,6 @@ async function load() {
     if (query.keyword) params.search = query.keyword
     if (query.material_type) params.material_type = query.material_type
     if (query.status) params.status = query.status
-    if (query.category_tree) params.category_tree = query.category_tree
     const res = await listMaterials(params)
     rows.value = res.data.records
     total.value = res.data.total
@@ -395,8 +370,6 @@ function resetQuery() {
   query.keyword = ''
   query.material_type = ''
   query.status = ''
-  query.category_tree = null
-  treeRef.value?.setCurrentKey(null)
   search()
 }
 
@@ -412,18 +385,6 @@ function flatten(nodes: MaterialCategory[], out: MaterialCategory[] = []): Mater
     if (n.children?.length) flatten(n.children, out)
   }
   return out
-}
-
-function onCategoryClick(data: MaterialCategory) {
-  query.category_tree = data.id
-  query.page = 1
-  load()
-}
-
-function clearCategory() {
-  query.category_tree = null
-  treeRef.value?.setCurrentKey(null)
-  load()
 }
 
 async function openCreate() {
@@ -449,8 +410,10 @@ async function onTypeChange(val: string) {
 async function openEdit(row: Material) {
   try {
     // 详情接口返回裸实体，用 unwrapDetail 兼容有无 data 信封两种形状
-    const detail = unwrapDetail<Material>(await getMaterial(row.id!))
-    Object.assign(form, detail)
+    const { mes_source_id, mes_category, mes_model, mes_source_type, mes_color, mes_size, mes_definition, ...detail } =
+      unwrapDetail<MesMaterial>(await getMaterial(row.id!))
+    mesEditCategory.value = mes_category || detail.category_name || ''
+    Object.assign(form, emptyMaterial(), detail, { mes_source_id })
     dialogVisible.value = true
   } catch {
     ElMessage.error('读取详情失败')
@@ -461,7 +424,9 @@ async function save() {
   await formRef.value?.validate()
   saving.value = true
   try {
-    const payload = { ...form }
+    const { code, name, material_type, spec, drawing_no, unit, status, remark } = form
+    const payload = { code, name, material_type, spec, drawing_no, unit, status, remark,
+      ...(form.mes_source_id ? {} : { category: form.category }) }
     if (form.id) {
       await updateMaterial(form.id, payload)
       ElMessage.success('已保存')
@@ -565,12 +530,6 @@ onMounted(async () => {
   } catch {
     // 用默认值兜底
   }
-  try {
-    const p = await listPlans({ pageSize: 100 })
-    plans.value = p.data.records
-  } catch {
-    plans.value = []
-  }
 })
 </script>
 
@@ -581,37 +540,9 @@ onMounted(async () => {
   align-items: stretch;
   min-height: 0;
 }
-.qms-split__aside {
-  width: 220px;
-  flex: none;
-  background: #fff;
-  border: 1px solid #ebeef5;
-  border-radius: 4px;
-  padding: 10px 8px;
-  max-height: calc(100vh - 250px);
-  overflow: auto;
-}
 .qms-split__main {
   flex: 1;
   min-width: 0;
-}
-.qms-aside__title {
-  font-size: 13px;
-  font-weight: 600;
-  color: #303133;
-  margin-bottom: 8px;
-  padding-left: 4px;
-}
-.qms-tree-node {
-  display: flex;
-  justify-content: space-between;
-  width: 100%;
-  padding-right: 6px;
-  font-size: 13px;
-}
-.qms-tree-count {
-  color: #989898;
-  font-size: 12px;
 }
 .qms-form-group {
   font-size: 13px;
@@ -621,14 +552,6 @@ onMounted(async () => {
   padding: 6px 0 6px 8px;
   border-left: 3px solid #0098ee;
   background: #f5f9fd;
-}
-.qms-hint {
-  font-size: 12px;
-  color: #989898;
-  margin-left: 10px;
-}
-.qms-tag-gap {
-  margin-left: 4px;
 }
 .qms-dialog-body {
   max-height: 68vh;

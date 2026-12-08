@@ -3,12 +3,13 @@ from django.db.models.deletion import ProtectedError
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
 from rest_framework.response import Response
 
 from .constants import MATERIAL_TYPE_CHOICES, UNIT_OPTIONS
 from apps.business_codes.service import next_code as next_business_code
 
+from .directory import HasDirectoryMenu
 from .models import Material, MaterialCategory
 from .serializers import (
     MaterialCategorySerializer,
@@ -62,8 +63,16 @@ class MaterialViewSet(viewsets.ModelViewSet):
     """物料主数据。"""
 
     permission_classes = [IsAuthenticated]
+    menu_code = 'md_material'
+
+    def get_permissions(self):
+        # 保留各检验配置现有的物料查找；完整详情和维护使用定义菜单授权。
+        if self.request.method not in SAFE_METHODS or self.action == 'retrieve':
+            return [HasDirectoryMenu()]
+        return super().get_permissions()
+
     filterset_fields = ["material_type", "status", "category", "is_free_pass", "is_key_part"]
-    search_fields = ["code", "name", "spec", "drawing_no", "brand"]
+    search_fields = ["code", "name", "spec", "drawing_no", "brand", "mes_model", "mes_category", "mes_source_type", "mes_color", "mes_size"]
     ordering_fields = ["id", "code", "created_at", "updated_at"]
 
     def get_queryset(self):
@@ -92,6 +101,9 @@ class MaterialViewSet(viewsets.ModelViewSet):
         return MaterialDetailSerializer
 
     def destroy(self, request, *args, **kwargs):
+        if self.get_object().mes_source_id:
+            return Response({"code": 409, "msg": "该产品来自 MES，不能删除，可改为停用"},
+                            status=status.HTTP_409_CONFLICT)
         try:
             return super().destroy(request, *args, **kwargs)
         except ProtectedError:

@@ -1,3 +1,4 @@
+from django.db import transaction
 from rest_framework import serializers
 
 from apps.business_codes.serializers import BusinessCodeSerializerMixin
@@ -13,6 +14,33 @@ class IqcDefinitionSerializer(BusinessCodeSerializerMixin, serializers.ModelSeri
     reference_rules = {"material": ("status", "ENABLED")}
     unique_fields = ()
     duplicate_message = "该配置已存在。"
+
+    @staticmethod
+    def _check_dedicated_category(attrs, instance=None):
+        # 同时覆盖独立组、比例和旧接口隐式建组；与专用类别分配串行。
+        category = attrs.get('category')
+        if category is None:
+            return
+        from apps.qc_order.models import ProductionReturnCategory, SalesReturnCategory, ShipmentCategory, TransferCategory
+
+        category = InspectionCategory.objects.select_for_update().get(pk=category.pk)
+        if category.pk == getattr(instance, 'category_id', None):
+            return  # 允许历史引用留在原处。
+        if category.work_type not in ('', 'INCOMING') or any(
+            model.objects.filter(inspection_category=category).exists()
+            for model in (ShipmentCategory, TransferCategory, SalesReturnCategory, ProductionReturnCategory)
+        ):
+            raise serializers.ValidationError({'category': '其他作业类型的专用类别不能用于来料检验。'})
+
+    @transaction.atomic
+    def create(self, validated_data):
+        self._check_dedicated_category(validated_data)
+        return super().create(validated_data)
+
+    @transaction.atomic
+    def update(self, instance, validated_data):
+        self._check_dedicated_category(validated_data, instance)
+        return super().update(instance, validated_data)
 
     def checks_unique_selection(self, selection):
         return True

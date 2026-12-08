@@ -4,8 +4,12 @@ from django.db.models.functions import Lower, Trim
 from rest_framework import serializers
 
 from apps.business_codes.serializers import BusinessCodeSerializerMixin
+from apps.qc_config.models import InspectionCategory
 
-from .models import PqcCategorySetting, PqcControlPlan, PqcInspectionContent, SCOPE_FIELDS
+from .models import (
+    GROUP_SCOPE_FIELDS, SCOPE_FIELDS, PqcCategorySetting, PqcControlPlan,
+    PqcInspectionContent, PqcInspectionContentGroup, missing_required_process_step,
+)
 
 
 COMMON_FIELDS = ("id", "code", "remark", "is_active", "is_effective", "created_at", "updated_at")
@@ -16,7 +20,10 @@ SCOPE_DISPLAY_FIELDS = (
 
 def scope_display_name(obj):
     material = obj.material.code if obj.material_id else "通用"
-    parts = [material, obj.process_step.name, obj.inspection_category.name]
+    parts = [material]
+    if obj.process_step_id is not None:
+        parts.append(obj.process_step.name)
+    parts.append(obj.inspection_category.name)
     if isinstance(obj, PqcInspectionContent):
         parts.append(f"{obj.legacy_item_code} {obj.item_name}" if obj.legacy_item_code else obj.item_name)
     return " / ".join(parts)
@@ -54,16 +61,35 @@ class PqcSerializer(BusinessCodeSerializerMixin, serializers.ModelSerializer):
             raise serializers.ValidationError(message)
 
 
-class PqcScopeSerializer(PqcSerializer):
+class ScopeDisplaySerializer(serializers.ModelSerializer):
     display_name = serializers.SerializerMethodField()
     material_name = serializers.CharField(source="material.name", read_only=True, allow_null=True)
     material_code = serializers.CharField(source="material.code", read_only=True, allow_null=True)
-    process_step_name = serializers.CharField(source="process_step.name", read_only=True)
+    process_step_name = serializers.CharField(source="process_step.name", read_only=True, allow_null=True)
     inspection_category_name = serializers.CharField(source="inspection_category.name", read_only=True)
-    unique_message = "此产品、工序和类别的配置已存在，请修改已有记录。"
 
     def get_display_name(self, obj) -> str:
         return scope_display_name(obj)
+
+
+def lock_categories(ids):
+    return {
+        row.pk: row for row in InspectionCategory.objects.select_for_update().filter(pk__in=ids).order_by("pk")
+    }
+
+
+def validate_required_process_step(category, step):
+    if missing_required_process_step(category, getattr(step, "pk", None)):
+        raise serializers.ValidationError({"process_step": "过程检类别必须选择工序。"})
+
+
+def validate_content_category(category):
+    if not category.work_type or category.work_type == InspectionCategory.WorkType.INCOMING:
+        raise serializers.ValidationError({"inspection_category": "请选择已分配为非来料检验作业的类别。"})
+
+
+class PqcScopeSerializer(PqcSerializer, ScopeDisplaySerializer):
+    unique_message = "此产品、工序和类别的配置已存在，请修改已有记录。"
 
     def validate_scope(self, attrs):
         relation_changes = {field for field in SCOPE_FIELDS if self.relation_changed(attrs, field)}
@@ -81,6 +107,30 @@ class PqcScopeSerializer(PqcSerializer):
         }
         if errors:
             raise serializers.ValidationError(errors)
+        if 'inspection_category' in relation_changes:
+            from apps.qc_order.models import ShipmentCategory, TransferCategory, SalesReturnCategory, ProductionReturnCategory
+
+            current_id = getattr(self.instance, 'inspection_category_id', None)
+            target_id = self.value(attrs, 'inspection_category').pk
+            ids = {pk for pk in (current_id, target_id) if pk is not None}
+            categories = self._locked_categories if hasattr(self, '_locked_categories') else (
+                lock_categories(ids) if self.context.get('lock_scope') else InspectionCategory.objects.in_bulk(ids)
+            )
+            if target_id not in categories:
+                raise serializers.ValidationError({'inspection_category': '检验类别已删除，请重新选择。'})
+            assigned = {
+                pk: model
+                for model in (ShipmentCategory, TransferCategory, SalesReturnCategory, ProductionReturnCategory)
+                for pk in model.objects.filter(inspection_category_id__in=ids).values_list('inspection_category_id', flat=True)
+            }
+            old_owner = getattr(categories.get(current_id), 'work_type', '')
+            new_owner = categories[target_id].work_type
+            if (current_id is not None and (assigned.get(current_id) != assigned.get(target_id) or old_owner != new_owner)):
+                raise serializers.ValidationError({'inspection_category': '不能在不同作业类型间迁移已有标准，请新建检验内容。'})
+            if isinstance(self, PqcCategorySettingSerializer) and (
+                target_id in assigned or new_owner not in ('', InspectionCategory.WorkType.PROCESS)
+            ):
+                raise serializers.ValidationError({'inspection_category': '过程检验类别配置不能引用其他作业类型的类别。'})
         if self.instance is not None and relation_changes and self.instance.control_plans.exists():
             raise serializers.ValidationError("该记录已被控制计划引用，不能修改适用范围，请新建配置。")
         return relation_changes
@@ -89,6 +139,61 @@ class PqcScopeSerializer(PqcSerializer):
         if self.validate_scope(attrs):
             self.unique({field: self.value(attrs, field) for field in SCOPE_FIELDS}, self.unique_message)
         return super().validate(attrs)
+
+
+class PqcInspectionContentGroupSerializer(ScopeDisplaySerializer):
+    check_method_name = serializers.CharField(source="check_method.name", read_only=True)
+    inspection_category_work_type = serializers.CharField(source="inspection_category.work_type", read_only=True)
+    item_count = serializers.SerializerMethodField()
+
+    class Meta:
+        model = PqcInspectionContentGroup
+        validators = []
+        fields = (
+            "id", *GROUP_SCOPE_FIELDS, *SCOPE_DISPLAY_FIELDS, "check_method_name", "display_name",
+            "inspection_category_work_type", "item_count", "created_at", "updated_at",
+        )
+
+    def get_display_name(self, obj) -> str:
+        return f"{scope_display_name(obj)} / {obj.check_method.name}"
+
+    def get_item_count(self, obj) -> int:
+        return obj.item_count if hasattr(obj, "item_count") else obj.contents.count()
+
+    def validate(self, attrs):
+        selection = {field: attrs.get(field, getattr(self.instance, field, None)) for field in GROUP_SCOPE_FIELDS}
+        category = selection["inspection_category"]
+        if self.context.get("lock_scope"):
+            category_ids = {category.pk}
+            if self.instance is not None:
+                category_ids.add(self.instance.inspection_category_id)
+            category = lock_categories(category_ids).get(category.pk)
+            if category is None:
+                raise serializers.ValidationError({"inspection_category": "检验类别已删除，请重新选择。"})
+            selection["inspection_category"] = category
+            if "inspection_category" in attrs:
+                attrs["inspection_category"] = category
+            if self.instance is not None:
+                locked = PqcInspectionContentGroup.objects.select_for_update().filter(pk=self.instance.pk).first()
+                if locked is None or any(
+                    getattr(locked, f"{field}_id") != getattr(self.instance, f"{field}_id")
+                    for field in GROUP_SCOPE_FIELDS
+                ):
+                    raise serializers.ValidationError({"group": "检验内容配置组已变更，请刷新后重试。"})
+        validate_required_process_step(category, selection["process_step"])
+        if self.instance is not None and all(
+            getattr(value, "pk", None) == getattr(self.instance, f"{field}_id") for field, value in selection.items()
+        ):
+            return attrs
+        if self.instance is not None and self.instance.contents.exists():
+            raise serializers.ValidationError({"group": "该配置组已有检验项目，不能修改范围或检查方法，请新建配置组。"})
+        validate_content_category(category)
+        errors = {field: "请选择已启用的选项。" for field, value in selection.items() if not is_enabled(value)}
+        if errors:
+            raise serializers.ValidationError(errors)
+        if PqcInspectionContentGroup.objects.filter(**selection).exclude(pk=getattr(self.instance, "pk", None)).exists():
+            raise serializers.ValidationError({"group": "该物料、工序、检验类别和检查方法的组合已存在。"})
+        return attrs
 
 
 LOCAL_ITEM_FIELDS = ("item_name", "value_type", "tool", "standard", "upper_limit", "lower_limit", "unit", "is_key")
@@ -105,9 +210,11 @@ class PqcInspectionContentSerializer(PqcScopeSerializer):
         model = PqcInspectionContent
         validators = []
         # 手工建立时必填，但旧库 ID 调用允许从库一次性复制后补齐。
-        extra_kwargs = {field: {"required": False} for field in REQUIRED_ITEM_FIELDS}
+        extra_kwargs = {
+            field: {"required": False} for field in (*REQUIRED_ITEM_FIELDS, *GROUP_SCOPE_FIELDS, "group")
+        }
         fields = (
-            *COMMON_FIELDS, *SCOPE_FIELDS, *SCOPE_DISPLAY_FIELDS, "display_name", *LOCAL_ITEM_FIELDS,
+            *COMMON_FIELDS, "group", *SCOPE_FIELDS, *SCOPE_DISPLAY_FIELDS, "display_name", *LOCAL_ITEM_FIELDS,
             "item_library", "item_library_name", "item_library_code", "check_method", "check_method_name",
             "standard_override", "effective_standard", "sort_order",
         )
@@ -118,7 +225,69 @@ class PqcInspectionContentSerializer(PqcScopeSerializer):
     def get_item_library_code(self, obj) -> str | None:
         return obj.legacy_item_code or None
 
+    def validate_group_binding(self, attrs):
+        group = attrs.get("group")
+        supplied = {field: attrs[field] for field in GROUP_SCOPE_FIELDS if field in attrs}
+        if group is not None:
+            selection = {field: getattr(group, field) for field in GROUP_SCOPE_FIELDS}
+            for field, value in supplied.items():
+                if value != selection[field]:
+                    raise serializers.ValidationError({field: "该字段与所选检验内容配置组不一致。"})
+        else:
+            selection = {field: self.value(attrs, field) for field in GROUP_SCOPE_FIELDS}
+        missing = {
+            field: "请选择此项，或直接传入 group。"
+            for field in ("inspection_category", "check_method") if selection[field] is None
+        }
+        if missing:
+            raise serializers.ValidationError(missing)
+        changed = self.instance is None or any(
+            getattr(value, "pk", None) != getattr(self.instance, f"{field}_id") for field, value in selection.items()
+        )
+        if not changed:
+            validate_required_process_step(selection["inspection_category"], selection["process_step"])
+            if group is not None and group.pk != self.instance.group_id:
+                raise serializers.ValidationError({"group": "检验内容配置组已变更，请刷新后重试。"})
+            return attrs
+        category_id = selection["inspection_category"].pk
+        old_category_id = getattr(self.instance, "inspection_category_id", None)
+        ids = {pk for pk in (old_category_id, category_id) if pk is not None}
+        lock = self.context.get("lock_scope")
+        self._locked_categories = lock_categories(ids) if lock else InspectionCategory.objects.in_bulk(ids)
+        if category_id not in self._locked_categories:
+            raise serializers.ValidationError({"inspection_category": "检验类别已删除，请重新选择。"})
+        selection["inspection_category"] = self._locked_categories[category_id]
+        validate_content_category(selection["inspection_category"])
+        validate_required_process_step(selection["inspection_category"], selection["process_step"])
+        if group is not None:
+            if lock:
+                group = PqcInspectionContentGroup.objects.select_for_update().filter(pk=group.pk).first()
+            if group is None or any(
+                getattr(value, "pk", None) != getattr(group, f"{field}_id") for field, value in selection.items()
+            ):
+                raise serializers.ValidationError({"group": "检验内容配置组已变更，请刷新后重试。"})
+            attrs["group"] = group
+        else:
+            self._legacy_group_selection = selection
+        attrs.update(selection)
+        return attrs
+
+    def _ensure_group(self, validated_data):
+        selection = getattr(self, "_legacy_group_selection", None)
+        if selection is not None:
+            group, _ = PqcInspectionContentGroup.objects.get_or_create(**selection)
+            validated_data["group"] = group
+
+    def create(self, validated_data):
+        self._ensure_group(validated_data)
+        return super().create(validated_data)
+
+    def update(self, instance, validated_data):
+        self._ensure_group(validated_data)
+        return super().update(instance, validated_data)
+
     def validate(self, attrs):
+        attrs = self.validate_group_binding(attrs)
         scope_changed = self.validate_scope(attrs)
         if self.relation_changed(attrs, "item_library"):
             if self.instance is not None and self.instance.control_plans.exists():

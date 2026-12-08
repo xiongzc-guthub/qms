@@ -86,7 +86,16 @@ const simple = (resource: string, name: string, description: string) =>
   make('definitions', resource, name + '定义', description, [text('name', name + '名称', true), remark])
 
 export const configDefinitions: ConfigDefinition[] = [
-  simple('categories', '检验类别', '共用检验类别，供 IQC 与过程检验配置引用；不同于旧质检方案的方案分类。'),
+  make('definitions', 'categories', '检验类别定义', '', [
+    text('name', '检验类别名称', true),
+    { key: 'work_type', label: '所属检验作业', kind: 'select', default: '', options: [
+      { value: 'INCOMING', label: '来料检' }, { value: 'PROCESS', label: '过程检验' },
+      { value: 'FINISHED_RECEIPT', label: '完工检验' }, { value: 'LAST_PIECE', label: '末件检验' },
+      { value: 'SHIPMENT', label: '发货检' }, { value: 'TRANSFER', label: '移库检' },
+      { value: 'SALES_RETURN', label: '销售退货检' }, { value: 'PRODUCTION_RETURN', label: '生产退料检' },
+      { value: 'EXCESS_RETURN', label: '超领退料检' },
+    ] }, remark,
+  ]),
   simple('check-methods', '检查方法', '统一维护目视、尺寸检查等检查方法。'),
   simple('scrap-attributes', '报废属性', '先维护属性，再在报废类型中选用。'),
   make('definitions', 'scrap-types', '报废类型定义', '定义报废类型及对应属性。', [
@@ -102,7 +111,7 @@ export const configDefinitions: ConfigDefinition[] = [
     material(true), category('category'), checkMethod, ...pointFields,
   ], { materialScoped: true }),
   make('iqc', 'sampling-ratios', '来料抽检比例定义', '为检验类别维护通用或特定物料的抽检比例配置；不根据 AQL 自动计算。', [
-    material(false), category('category'),
+    material(false), lookup('category', '检验类别', cfg + 'categories/', { filter: { is_active: 'true', scope: 'iqc' } }),
     { key: 'ratio_percent', label: '抽检比例（%）', kind: 'number', required: true, step: 0.01, min: 0.01, max: 100 },
     text('aql_mark', 'AQL 标记', false, '仅记录标记，不代表自动执行 AQL 抽样。'),
   ], { materialScoped: true, commonScope: true }),
@@ -110,18 +119,5 @@ export const configDefinitions: ConfigDefinition[] = [
   make('pqc', 'contents', '过程检验内容定义', '按产品、工序和类别直接录入点检项目及判定标准。', [
     material(false), processStep, category('inspection_category'), checkMethod, ...pointFields,
     { key: 'sort_order', label: '排序', kind: 'number', default: 0, min: 0, step: 1 }, remark,
-  ], { materialScoped: true, commonScope: true }),
-  make('pqc', 'category-settings', '检验类别配置', '明确产品与工序适用的过程检验类别。', [material(false), processStep, category('inspection_category'), remark], { materialScoped: true, commonScope: true }),
-  make('pqc', 'control-plans', '控制计划配置', '选取同一产品范围、工序和类别的配置与内容，设置频次与样本数。', [
-    { ...material(false), readOnly: true, derivedFrom: { field: 'category_setting', key: 'material_name' } },
-    lookup('category_setting', '检验类别配置', pqc + 'category-settings/', { optionLabel: 'display_name', filter: { is_effective: 'true' }, scopeFiltered: true }),
-    lookup('content', '检验内容', pqc + 'contents/', { optionLabel: 'display_name', filter: { is_effective: 'true' },
-      matchFields: { source: 'category_setting', keys: ['material', 'process_step', 'inspection_category'] } }),
-    { key: 'frequency_type', label: '检验频次', kind: 'select', required: true, default: 'per_batch', options: [
-      { value: 'per_batch', label: '每批' }, { value: 'per_shift', label: '每班' },
-      { value: 'per_hours', label: '每 N 小时' }, { value: 'per_units', label: '每 N 件' },
-    ] },
-    { key: 'frequency_interval', label: '频次间隔', kind: 'number', required: true, default: 1, min: 1, step: 1, help: '每批或每班时填 1。' },
-    { key: 'sample_size', label: '抽样数量', kind: 'number', required: true, default: 1, min: 1, step: 1 }, remark,
   ], { materialScoped: true, commonScope: true }),
 ]

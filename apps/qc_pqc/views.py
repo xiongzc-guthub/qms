@@ -1,13 +1,18 @@
 from django.db import IntegrityError, transaction
-from django.db.models import F, Q
+from django.db.models import Count, F, Q
 from django.db.models.deletion import ProtectedError
 from django_filters import rest_framework as filters
 from rest_framework import serializers, status, viewsets
 from rest_framework.permissions import IsAuthenticated
+from apps.core.menu_permissions import RequiresConfigWriteMenu
+from apps.qc_config.models import InspectionCategory
 from rest_framework.response import Response
 
-from .models import PqcCategorySetting, PqcControlPlan, PqcInspectionContent
-from .serializers import PqcCategorySettingSerializer, PqcControlPlanSerializer, PqcInspectionContentSerializer
+from .models import PqcCategorySetting, PqcControlPlan, PqcInspectionContent, PqcInspectionContentGroup
+from .serializers import (
+    PqcCategorySettingSerializer, PqcControlPlanSerializer, PqcInspectionContentGroupSerializer,
+    PqcInspectionContentSerializer,
+)
 
 
 class PqcFilter(filters.FilterSet):
@@ -44,13 +49,30 @@ class PqcFilter(filters.FilterSet):
         return queryset.filter(**{f"{self.material_lookup}__isnull": value})
 
 
-class InspectionContentFilter(PqcFilter):
+class OptionalStepFilter(PqcFilter):
+    process_step_isnull = filters.BooleanFilter(field_name="process_step", lookup_expr="isnull", label="是否无工序")
+
+
+class InspectionContentFilter(OptionalStepFilter):
     def effective_condition(self):
-        return self.active_scope() & Q(check_method__is_active=True)
+        step_is_effective = Q(process_step__is_active=True) | (
+            Q(process_step__isnull=True) & ~Q(inspection_category__work_type=InspectionCategory.WorkType.PROCESS)
+        )
+        return Q(is_active=True, inspection_category__is_active=True, check_method__is_active=True) & (
+            Q(material__isnull=True) | Q(material__status="ENABLED")
+        ) & step_is_effective
 
     class Meta:
         model = PqcInspectionContent
-        fields = ["is_active", "process_step", "inspection_category", "item_library", "check_method"]
+        fields = ["group", "is_active", "process_step", "inspection_category", "item_library", "check_method"]
+
+
+class InspectionContentGroupFilter(OptionalStepFilter):
+    is_effective = None  # 配置组仅组织明细，不参与检验生效判定。
+
+    class Meta:
+        model = PqcInspectionContentGroup
+        fields = ["process_step", "inspection_category", "check_method"]
 
 
 class CategorySettingFilter(PqcFilter):
@@ -83,11 +105,13 @@ class ControlPlanFilter(PqcFilter):
 
 
 class PqcViewSet(viewsets.ModelViewSet):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RequiresConfigWriteMenu]
+    lock_mutation_queryset = True
+    protected_delete_message = "该配置已被引用，不能删除，请改为停用。"
 
     def get_queryset(self):
         queryset = super().get_queryset()
-        if self.action in ("update", "partial_update", "destroy"):
+        if self.lock_mutation_queryset and self.action in ("update", "partial_update", "destroy"):
             # 只锁主行，避免 PostgreSQL 对可空物料的外连接报错。
             queryset = queryset.select_for_update(of=("self",))
         return queryset
@@ -114,7 +138,7 @@ class PqcViewSet(viewsets.ModelViewSet):
             # 并发提交以约束为准，仅转换本模块已知的重复记录错误。
             diag = getattr(exc.__cause__, "diag", None)
             constraint = getattr(diag, "constraint_name", "") or ""
-            if constraint.startswith(("pqc_content_unique_", "pqc_category_unique_", "pqc_control_unique_")):
+            if constraint.startswith(("pqc_content_unique_", "pqc_category_unique_", "pqc_control_unique_", "pqc_group_unique_")):
                 return Response({"code": 409, "msg": "同范围的配置已存在，请刷新后检查。"}, status=409)
             raise
         response.data = {"code": 0, "msg": "已保存", "data": response.data}
@@ -126,7 +150,7 @@ class PqcViewSet(viewsets.ModelViewSet):
             super().destroy(request, *args, **kwargs)
         except ProtectedError:
             return Response(
-                {"code": 409, "msg": "该配置已被引用，不能删除，请改为停用。"},
+                {"code": 409, "msg": self.protected_delete_message},
                 status=status.HTTP_409_CONFLICT,
             )
         return Response({"code": 0, "msg": "已删除", "data": None})
@@ -139,7 +163,30 @@ SCOPE_SEARCH = (
 BASE_ORDERING = ("id", "code", "created_at", "updated_at")
 
 
+class PqcInspectionContentGroupViewSet(PqcViewSet):
+    write_menu_code = 'qc_pqc_config.contents'
+    lock_mutation_queryset = False  # 更新：先锁类别再锁组，由序列化器完成。
+    protected_delete_message = "该配置组已有检验项目，不能删除。"
+    queryset = PqcInspectionContentGroup.objects.select_related(
+        "material", "process_step", "inspection_category", "check_method",
+    )
+    serializer_class = PqcInspectionContentGroupSerializer
+    filterset_class = InspectionContentGroupFilter
+    search_fields = (*SCOPE_SEARCH, "check_method__code", "check_method__name")
+    ordering_fields = ("id", "created_at", "updated_at", "item_count")
+    ordering = ("-id",)
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        if self.action in ("list", "retrieve"):
+            return queryset.annotate(item_count=Count("contents"))
+        if self.action == "destroy":
+            return queryset.select_for_update(of=("self",))
+        return queryset
+
+
 class PqcInspectionContentViewSet(PqcViewSet):
+    write_menu_code = 'qc_pqc_config.contents'
     queryset = PqcInspectionContent.objects.select_related(
         "material", "process_step", "inspection_category", "check_method",
     )

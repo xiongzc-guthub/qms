@@ -1,12 +1,18 @@
 <script setup lang="ts">
 import { reactive, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
+import { pdaReturnTo } from '@/composables/usePdaAccess'
 import { ElMessage } from 'element-plus'
 import { changePassword } from '@/api/auth'
 import { useUserStore } from '@/stores/user'
 
 const user = useUserStore()
 const router = useRouter()
+const route = useRoute()
+const loginTarget = () => {
+  const redirect = pdaReturnTo(route.query.redirect)
+  return { path: '/login', query: redirect ? { redirect } : {} }
+}
 const fields = reactive({ old: '', next: '', confirmation: '' })
 const error = ref('')
 const saving = ref(false)
@@ -29,7 +35,7 @@ async function save() {
     Object.assign(fields, { old: '', next: '', confirmation: '' })
     user.clearSession()
     ElMessage.success('密码已更新，请用新密码重新登录。')
-    await router.replace('/login')
+    await router.replace(loginTarget())
   } catch (err) {
     const body = (err as { response?: { data?: unknown } })?.response?.data
     error.value = message(body) || '修改失败，请检查当前密码后重试。'
@@ -38,7 +44,7 @@ async function save() {
 
 async function exit() {
   await user.logout()
-  await router.replace('/login')
+  await router.replace(loginTarget())
 }
 </script>
 

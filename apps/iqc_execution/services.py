@@ -1,3 +1,5 @@
+import hashlib
+import json
 from decimal import ROUND_CEILING, Decimal, InvalidOperation
 
 from django.db import transaction
@@ -21,6 +23,7 @@ def sampling_plan(arrival):
     groups = IqcContentGroup.objects.filter(
         Q(material=arrival.material) | Q(material__isnull=True),
         is_active=True, category__is_active=True, check_method__is_active=True,
+        category__work_type__in=('', 'INCOMING'),
     ).select_related('category', 'check_method').prefetch_related(Prefetch(
         'contents', queryset=IqcContent.objects.filter(is_active=True).order_by('id'), to_attr='planned_items',
     )).order_by('check_method__name', 'category__name', 'material_id', 'id')
@@ -55,12 +58,19 @@ def sampling_plan(arrival):
     return list(methods.values())
 
 
+def sampling_fingerprint(plan):
+    # 绑定完整快照和抽检建议；用户仍可根据实际情况确认不同的取样件数。
+    return hashlib.sha256(json.dumps(plan, sort_keys=True, ensure_ascii=False).encode('utf-8')).hexdigest()
+
+
 @transaction.atomic
-def take_samples(arrival_id, counts, actor):
+def take_samples(arrival_id, counts, actor, *, fingerprint=None):
     arrival = PurchaseArrival.objects.select_for_update().get(pk=arrival_id)
     if IncomingInspection.objects.filter(arrival=arrival).exists():
         failure('该到货已取样，请打开对应质检单。')
     plan = sampling_plan(arrival)
+    if fingerprint is not None and fingerprint != sampling_fingerprint(plan):
+        failure('取样配置已变化，请刷新取样配置并重新确认。')
     if not plan:
         failure('未找到启用的来料检验配置，请先维护物料或通用检查配置。')
     if len({row['id'] for row in counts}) != len(counts):
@@ -76,6 +86,11 @@ def take_samples(arrival_id, counts, actor):
             failure(f"{method['name']}为必检方法，请填写样本数。")
         if count and any(not s['item_names'] for s in method['sections']):
             failure(f"{method['name']}含没有启用点检项目的类别，请先补齐检验配置。")
+        if count:
+            # 先校验即将冻结的数值限值，避免生成既不能录入也不能重新取样的检验单。
+            for item in method['items']:
+                if item['value_type'] == 'NUMERIC':
+                    _numeric_bounds(item)
     total = sum(submitted.values())
     if not total or total > MAX_SAMPLES:
         failure(f'至少取 1 个样本，单次各方法合计不得超过 {MAX_SAMPLES}。')
@@ -94,6 +109,54 @@ def take_samples(arrival_id, counts, actor):
     return doc
 
 
+def _numeric_bounds(item):
+    name = item['name']
+    raw_lower, raw_upper = item.get('lower_limit'), item.get('upper_limit')
+    if raw_lower is None and raw_upper is None:
+        failure(f'{name}：数值项目未配置判定上下限，无法自动判定。')
+    try:
+        lower = Decimal(raw_lower) if raw_lower is not None else None
+        upper = Decimal(raw_upper) if raw_upper is not None else None
+        if any(bound is not None and not bound.is_finite() for bound in (lower, upper)):
+            raise InvalidOperation
+        if lower is not None and upper is not None and lower > upper:
+            raise InvalidOperation
+    except (InvalidOperation, TypeError, ValueError):
+        failure(f'{name}：数值项目的判定上下限无效，无法自动判定。')
+
+    return lower, upper
+
+
+def _numeric_result(item, value):
+    try:
+        measurement = Decimal(value)
+        if not measurement.is_finite() or measurement.adjusted() > 12 or measurement.as_tuple().exponent < -6:
+            raise InvalidOperation
+    except InvalidOperation:
+        failure(f"{item['name']}：请输入有效数值，最多六位小数。")
+    # 只按取样时冻结的上下限判定，不回读当前配置。
+    lower, upper = _numeric_bounds(item)
+    outside = (lower is not None and measurement < lower) or (upper is not None and measurement > upper)
+    return 'NG' if outside else 'OK'
+
+
+def _point_result(item, entered):
+    kind = item['value_type']
+    value = entered.get('value', '').strip()
+    if kind == 'NUMERIC':
+        # 兼容旧客户端传入判定字段，但始终忽略人工结果。
+        return {'value': value, 'result': _numeric_result(item, value)}
+    if kind not in ('SELECT', 'TEXT'):
+        failure(f"{item['name']}：不支持的点检项目判定方式。")
+    result = entered.get('result')
+    if result not in ('OK', 'NG'):
+        failure(f"{item['name']}：请选择 OK 或 NG。")
+    if kind == 'TEXT' and not value:
+        failure(f"{item['name']}：请输入实测描述。")
+    # 选项只保存判定。保留响应中的 value 键，避免旧客户端读取失败。
+    return {'value': value if kind == 'TEXT' else '', 'result': result}
+
+
 @transaction.atomic
 def record_sample(inspection_id, sample_id, results, actor, reason):
     doc = IncomingInspection.objects.select_for_update().get(pk=inspection_id)
@@ -104,21 +167,7 @@ def record_sample(inspection_id, sample_id, results, actor, reason):
     items = {str(item['id']): item for item in sample.method.items}
     if set(items) != set(results):
         failure('请填写该样本的全部点检项目。')
-    cleaned = {}
-    for key, item in items.items():
-        entered = results[key]
-        value, result = entered['value'], entered['result']
-        if item['value_type'] == 'NUMERIC':
-            try:
-                measurement = Decimal(value)
-                if not measurement.is_finite() or measurement.adjusted() > 12 or measurement.as_tuple().exponent < -6:
-                    raise InvalidOperation
-            except InvalidOperation:
-                failure(f"{item['name']}：请输入有效数值，最多六位小数。")
-            lower, upper = item['lower_limit'], item['upper_limit']
-            if (lower is not None and measurement < Decimal(lower)) or (upper is not None and measurement > Decimal(upper)):
-                result = 'NG'
-        cleaned[key] = {'value': value, 'result': result}
+    cleaned = {key: _point_result(item, results[key]) for key, item in items.items()}
     result = 'NG' if any(row['result'] == 'NG' for row in cleaned.values()) else 'OK'
     if sample.recorded_at and sample.results == cleaned:
         return

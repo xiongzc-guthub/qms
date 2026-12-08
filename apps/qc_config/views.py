@@ -1,8 +1,10 @@
 from django.db.models.deletion import ProtectedError
 from rest_framework import status, viewsets
 from rest_framework.permissions import IsAuthenticated
+from apps.core.menu_permissions import RequiresConfigWriteMenu
 from rest_framework.response import Response
 
+from .category_ownership import annotate_category_references, legacy_iqc_category_filter
 from .models import CheckMethod, InspectionCategory, ProcessScrapRule, ProcessStep, ScrapAttribute, ScrapType
 from .serializers import (
     CheckMethodSerializer,
@@ -15,7 +17,7 @@ from .serializers import (
 
 
 class ConfigViewSet(viewsets.ModelViewSet):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RequiresConfigWriteMenu]
     filterset_fields = ["is_active"]
     ordering_fields = ["id", "code", "created_at", "updated_at"]
 
@@ -38,11 +40,26 @@ class NamedConfigViewSet(ConfigViewSet):
 
 
 class InspectionCategoryViewSet(NamedConfigViewSet):
+    write_menu_code = 'qc_definitions.categories'
     queryset = InspectionCategory.objects.all()
     serializer_class = InspectionCategorySerializer
+    filterset_fields = NamedConfigViewSet.filterset_fields + ["work_type"]
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        if self.action == "list":
+            scope = self.request.query_params.get("scope")
+            if scope == "iqc":
+                queryset = queryset.filter(legacy_iqc_category_filter())
+            elif scope == "pqc":
+                queryset = queryset.exclude(work_type__in=("", InspectionCategory.WorkType.INCOMING))
+        if self.action in ("list", "retrieve"):
+            queryset = annotate_category_references(queryset)
+        return queryset
 
 
 class CheckMethodViewSet(NamedConfigViewSet):
+    write_menu_code = 'qc_definitions.check-methods'
     queryset = CheckMethod.objects.all()
     serializer_class = CheckMethodSerializer
 
@@ -60,6 +77,7 @@ class ScrapTypeViewSet(NamedConfigViewSet):
 
 
 class ProcessStepViewSet(NamedConfigViewSet):
+    write_menu_code = 'qc_definitions.processes'
     queryset = ProcessStep.objects.all()
     serializer_class = ProcessStepSerializer
 

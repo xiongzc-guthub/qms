@@ -12,6 +12,33 @@ const inspectionBlocks = [
 ]
 export const consolidatedInspectionCodes = inspectionBlocks.map((block) => block.code)
 
+export const pausedInspectionConfigPaths = new Set([
+  '/qc/configuration/pqc/category-settings',
+  '/qc/configuration/pqc/control-plans',
+])
+
+const executionCategories = [
+  '来料检', '过程检验', '完工检验', '末件检验', '发货检', '移库检', '销售退货检', '生产退料检', '超领退料检',
+]
+
+function inspectionManagement(id: number, children: MenuItem[]): NavigationGroup {
+  return {
+    id, code: 'qc_incoming', name: '检验管理', children,
+    blocks: executionCategories.map((name, index) => ({
+      // 保留来料卡片组原键，避免用户以前保存的卡片顺序失效。
+      code: index === 0 ? 'qc_incoming' : `inspection-category-${index}`,
+      name, children: index === 0 ? children.filter((menu) => menu.path.startsWith('/qc/incoming/'))
+        : index === 1 ? children.filter((menu) => ['qc_process_sampling', 'qc_process_inspection'].includes(menu.code))
+          : index === 2 ? children.filter((menu) => ['qc_finished_receipt_register', 'qc_finished_receipt_sampling', 'qc_finished_receipt_inspection'].includes(menu.code))
+            : index === 3 ? children.filter((menu) => ['qc_last_piece_sampling', 'qc_last_piece_inspection'].includes(menu.code))
+              : index === 4 ? children.filter((menu) => ['qc_shipment_register', 'qc_shipment_sampling', 'qc_shipment_inspection'].includes(menu.code))
+                : index === 5 ? children.filter((menu) => ['qc_transfer_register', 'qc_transfer_sampling', 'qc_transfer_inspection'].includes(menu.code))
+                  : index === 6 ? children.filter((menu) => ['qc_sales_return_register', 'qc_sales_return_sampling', 'qc_sales_return_inspection'].includes(menu.code))
+                    : index === 7 ? children.filter((menu) => ['qc_production_return_register', 'qc_production_return_sampling', 'qc_production_return_inspection'].includes(menu.code)) : [],
+    })),
+  }
+}
+
 export interface NavigationBlock {
   code: string
   name: string
@@ -45,7 +72,7 @@ export function useModuleNavigation() {
     const menus = store.menus
     const byOrder = (a: MenuItem, b: MenuItem) => a.sort - b.sort || a.id - b.id
     const tops = menus.filter((menu) => !menu.parent).sort(byOrder)
-    const childrenOf = (id: number) => menus.filter((child) => child.parent === id && child.path).sort(byOrder)
+    const childrenOf = (id: number) => menus.filter((child) => child.parent === id && child.path && !pausedInspectionConfigPaths.has(child.path)).sort(byOrder)
     const isIncomingExecution = (menu: MenuItem) => menu.path?.startsWith('/qc/incoming/')
     const blocks = inspectionBlocks.flatMap(({ code, name }) => {
       const parent = tops.find((menu) => menu.code === code)
@@ -67,12 +94,14 @@ export function useModuleNavigation() {
           qualityAdded = true
         }
         if (top.id === previousIncomingParent?.id && previousIncoming.length) {
-          result.push({ id: previousIncoming[0]!.id, code: 'qc_incoming', name: '来料检验', children: previousIncoming })
+          result.push(inspectionManagement(previousIncoming[0]!.id, previousIncoming))
         }
         continue
       }
       const children = childrenOf(top.id)
-      if (children.length) result.push({ id: top.id, code: top.code, name: moduleLabels[top.code] ?? top.name, children })
+      if (children.length) result.push(top.code === 'qc_incoming'
+        ? inspectionManagement(top.id, children)
+        : { id: top.id, code: top.code, name: moduleLabels[top.code] ?? top.name, children })
     }
     if (base) result.sort((a, b) => Number(b.id === base.id) - Number(a.id === base.id))
     return result

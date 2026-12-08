@@ -19,6 +19,13 @@ urlpatterns = [
     path("api/v1/qc/iqc/", include("apps.qc_iqc.urls")),
     path("api/v1/qc/incoming/", include("apps.iqc_execution.urls")),
     path("api/v1/qc/pqc/", include("apps.qc_pqc.urls")),
+    path("api/v1/qc/process/", include("apps.qc_order.urls")),
+    path("api/v1/qc/last-piece/", include("apps.qc_order.last_piece_urls")),
+    path("api/v1/qc/finished-receipt/", include("apps.qc_order.finished_receipt_urls")),
+    path("api/v1/qc/shipment/", include("apps.qc_order.shipment_urls")),
+    path("api/v1/qc/transfer/", include("apps.qc_order.transfer_urls")),
+    path("api/v1/qc/sales-return/", include("apps.qc_order.sales_return_urls")),
+    path("api/v1/qc/production-return/", include("apps.qc_order.production_return_urls")),
     path("api/schema/", SpectacularAPIView.as_view(), name="schema"),
     path("api/docs/", SpectacularSwaggerView.as_view(url_name="schema"), name="swagger-ui"),
 ]

@@ -17,6 +17,9 @@ redis>=6.0,<7
 # 文件与导入导出
 Pillow>=11.0
 openpyxl>=3.1,<4
+olefile==0.47
+pypdf==7.3.0
+defusedxml==0.7.1
 
 # 开发辅助
 python-dotenv>=1.0

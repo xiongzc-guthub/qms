@@ -124,7 +124,10 @@
             <el-switch v-else-if="field.kind === 'switch'" :model-value="isOn(form[field.key])"
               active-text="启用" inactive-text="停用" @update:model-value="setField(field, $event)" />
             <el-select v-else-if="field.kind === 'select'" :model-value="stringValue(form[field.key])" class="editor-select"
-              :clearable="!field.required" :placeholder="`请选择${field.label}`" @update:model-value="setField(field, $event)">
+              :disabled="field.key === 'work_type' && Boolean(form.work_type) && editingRow?.work_type_locked === true"
+              :clearable="field.key !== 'work_type' && !field.required"
+              :placeholder="field.key === 'work_type' && editingId !== null ? '未归属（旧记录）' : `请选择${field.label}`"
+              @update:model-value="setField(field, $event)">
               <el-option v-for="option in field.options" :key="option.value" :label="option.label" :value="option.value" />
             </el-select>
             <el-select v-else :model-value="lookupValue(form[field.key])" class="editor-select" filterable remote
@@ -601,6 +604,7 @@ const rules = computed<FormRules>(() => Object.fromEntries((definition.value?.fi
       if (missing && field.key === 'code' && editingId.value !== null && stringValue(baseline.code).trim()) {
         return done(new Error('已有编码不能清空，请填写新编码或保留原编码。'))
       }
+      if (missing && field.key === 'work_type' && editingId.value === null) return done(new Error('请选择所属检验作业'))
       if (missing) return done(field.required ? new Error(`请${['select', 'lookup'].includes(field.kind) ? '选择' : '填写'}${field.label}`) : undefined)
       if (field.kind === 'decimal' && form.value_type === 'NUMERIC' && !/^[+-]?\d{1,12}(?:\.\d{1,6})?$/.test(String(value).trim())) {
         return done(new Error('请输入最多 12 位整数、6 位小数的数值。'))

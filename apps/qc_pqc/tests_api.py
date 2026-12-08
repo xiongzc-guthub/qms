@@ -8,7 +8,7 @@ from apps.masterdata.models import Material
 from apps.qc_config.models import CheckMethod, InspectionCategory, ProcessStep
 from apps.qc_item.models import QcItemLibrary
 
-from .models import PqcCategorySetting, PqcControlPlan, PqcInspectionContent
+from .models import PqcCategorySetting, PqcControlPlan, PqcInspectionContent, PqcInspectionContentGroup
 
 
 class PqcApiTests(APITestCase):
@@ -16,10 +16,10 @@ class PqcApiTests(APITestCase):
 
     @classmethod
     def setUpTestData(cls):
-        cls.user = get_user_model().objects.create_user(username="pqc-tester")
+        cls.user = get_user_model().objects.create_user(username="pqc-tester", is_superuser=True)
         cls.material = Material.objects.create(code="MAT-PQC", name="光波导镜片", material_type="FINISHED")
         cls.process = ProcessStep.objects.create(code="STEP-POLISH", name="抛光")
-        cls.category = InspectionCategory.objects.create(code="FIRST", name="首件检验")
+        cls.category = InspectionCategory.objects.create(code="FIRST", name="首件检验", work_type="PROCESS")
         cls.method = CheckMethod.objects.create(code="VISUAL", name="目视检查")
         cls.item = QcItemLibrary.objects.create(code="ITEM-PQC", name="外观", standard="无划痕", value_type="TEXT")
 
@@ -49,6 +49,163 @@ class PqcApiTests(APITestCase):
         return setting, content, dict(
             category_setting=setting["id"], content=content["id"], frequency_type="per_batch", sample_size=3,
         )
+
+    def test_shipment_category_accepts_new_contents_but_does_not_move_standards(self):
+        from apps.qc_order.models import ShipmentCategory
+
+        category = InspectionCategory.objects.create(code='SHIP-ONLY-STANDARD', name='发货专用', work_type='SHIPMENT')
+        ShipmentCategory.objects.create(inspection_category=category)
+        original = self.api_create('contents', self.content_payload(None))
+        dedicated = self.api_create('contents', {**self.content_payload(None), 'inspection_category': category.pk})
+        for current, target in ((original, category.pk), (dedicated, self.category.pk)):
+            denied = self.client.patch(self.url('contents', current['id']), {'inspection_category': target}, format='json')
+            self.assertEqual(denied.status_code, 400, denied.data)
+            self.assertEqual(PqcInspectionContent.objects.get(pk=current['id']).inspection_category_id,
+                             current['inspection_category'])
+        no_setting = self.client.post(self.url('category-settings'),
+                                      {**self.scope(None), 'inspection_category': category.pk}, format='json')
+        self.assertEqual(no_setting.status_code, 400, no_setting.data)
+
+    def test_transfer_standard_stays_in_its_own_category_domain(self):
+        from apps.qc_order.models import ShipmentCategory, TransferCategory
+
+        transfer = InspectionCategory.objects.create(code='TRANSFER-ONLY-STANDARD', name='移库专用', work_type='TRANSFER')
+        shipment = InspectionCategory.objects.create(code='SHIP-FOR-TRANSFER-TEST', name='发货专用', work_type='SHIPMENT')
+        TransferCategory.objects.create(inspection_category=transfer)
+        ShipmentCategory.objects.create(inspection_category=shipment)
+        contents = [self.api_create('contents', {**self.content_payload(None), 'inspection_category': category.pk})
+                    for category in (transfer, shipment, self.category)]
+        for source_index, target in ((0, shipment), (0, self.category), (1, transfer), (2, transfer)):
+            current = contents[source_index]
+            denied = self.client.patch(self.url('contents', current['id']), {'inspection_category': target.pk}, format='json')
+            self.assertEqual(denied.status_code, 400, denied.data)
+            self.assertEqual(PqcInspectionContent.objects.get(pk=current['id']).inspection_category_id,
+                             current['inspection_category'])
+        denied = self.client.post(self.url('category-settings'), {**self.scope(None), 'inspection_category': transfer.pk},
+                                  format='json')
+        self.assertEqual(denied.status_code, 400, denied.data)
+
+    def test_sales_return_standard_cannot_replace_another_type_standard(self):
+        from apps.qc_order.models import SalesReturnCategory, TransferCategory
+
+        sales = InspectionCategory.objects.create(code='SALES-RETURN-STANDARD', name='销售退货专用', work_type='SALES_RETURN')
+        transfer = InspectionCategory.objects.create(code='TRANSFER-FOR-RETURN-TEST', name='移库专用', work_type='TRANSFER')
+        SalesReturnCategory.objects.create(inspection_category=sales)
+        TransferCategory.objects.create(inspection_category=transfer)
+        contents = [self.api_create('contents', {**self.content_payload(None), 'inspection_category': cat.pk})
+                    for cat in (sales, transfer, self.category)]
+        for index, target in ((0, transfer), (0, self.category), (1, sales), (2, sales)):
+            current = contents[index]
+            denied = self.client.patch(self.url('contents', current['id']), {'inspection_category': target.pk}, format='json')
+            self.assertEqual(denied.status_code, 400, denied.data)
+            self.assertEqual(PqcInspectionContent.objects.get(pk=current['id']).inspection_category_id,
+                             current['inspection_category'])
+        denied = self.client.post(self.url('category-settings'), {**self.scope(None), 'inspection_category': sales.pk},
+                                  format='json')
+        self.assertEqual(denied.status_code, 400, denied.data)
+
+    def test_group_crud_inheritance_and_legacy_flat_write(self):
+        payload = {**self.scope(None), "check_method": self.method.pk}
+        response = self.client.post(self.url("content-groups"), payload, format="json")
+        self.assertEqual(response.status_code, 201, response.data)
+        group = response.data["data"]
+        self.assertNotIn("is_active", group)
+        self.assertEqual(group["item_count"], 0)
+        self.assertEqual(self.client.post(self.url("content-groups"), payload, format="json").status_code, 400)
+        detail = self.url("content-groups", group["id"])
+        self.assertEqual(self.client.patch(detail, {"material": self.material.pk}, format="json").status_code, 200)
+        child = self.api_create("contents", {"group": group["id"], "item_library": self.item.pk})
+        self.assertEqual((child["material"], child["process_step"], child["inspection_category"], child["check_method"]),
+                         (self.material.pk, self.process.pk, self.category.pk, self.method.pk))
+        self.assertEqual(self.client.get(detail).data["data"]["item_count"], 1)
+        self.assertEqual(self.client.get(self.url("contents"), {"group": group["id"]}).data["data"]["total"], 1)
+        self.assertEqual(self.client.get(self.url("content-groups"), {"material": self.material.pk})
+                         .data["data"]["records"][0]["id"], group["id"])
+        mismatch = self.client.patch(self.url("contents", child["id"]),
+                                     {"group": group["id"], "material": None}, format="json")
+        self.assertEqual(mismatch.status_code, 400, mismatch.data)
+        self.assertIn("material", mismatch.data)
+        self.assertEqual(self.client.patch(detail, {"material": None}, format="json").status_code, 400)
+        self.assertEqual(self.client.delete(detail).status_code, 409)
+        legacy = self.api_create("contents", self.content_payload(self.material.pk, item_name="新项目"))
+        self.assertEqual(legacy["group"], group["id"])
+        moved = self.client.patch(self.url("contents", legacy["id"]), {"material": None}, format="json")
+        self.assertEqual(moved.status_code, 200, moved.data)
+        self.assertNotEqual(moved.data["data"]["group"], group["id"])
+        self.assertEqual(self.client.delete(self.url("contents", child["id"])).status_code, 200)
+        self.assertEqual(self.client.delete(detail).status_code, 200)
+
+    def test_only_process_category_requires_step_for_group_and_flat_content(self):
+        owners = InspectionCategory.WorkType
+        for owner in owners.values:
+            if owner in (owners.INCOMING, owners.PROCESS):
+                continue
+            with self.subTest(owner=owner):
+                category = InspectionCategory.objects.create(code=f"NO-STEP-{owner}", name=owner, work_type=owner)
+                scope = {"inspection_category": category.pk, "check_method": self.method.pk}
+                created = self.client.post(self.url("content-groups"), scope, format="json")
+                self.assertEqual(created.status_code, 201, created.data)
+                group = created.data["data"]
+                self.assertEqual(group["inspection_category_work_type"], owner)
+                for field in ("process_step", "process_step_name"):
+                    self.assertIsNone(group[field])
+                self.assertEqual(self.client.post(self.url("content-groups"), scope | {"process_step": None},
+                                                  format="json").status_code, 400)
+                child = self.api_create("contents", {**scope, "item_library": self.item.pk})
+                self.assertEqual(child["group"], group["id"])
+                self.assertIsNone(child["process_step"])
+                self.assertIsNone(child["process_step_name"])
+                self.assertTrue(child["is_effective"])
+                with_step = self.api_create("contents", {**scope, "process_step": self.process.pk,
+                                                         "item_library": self.item.pk})
+                for resource, expected in (("content-groups", group), ("contents", child)):
+                    records = self.client.get(self.url(resource), {"inspection_category": category.pk,
+                                                                   "process_step_isnull": "true"}).data["data"]["records"]
+                    self.assertEqual([row["id"] for row in records], [expected["id"]])
+                self.assertNotEqual(with_step["group"], group["id"])
+                mismatch = self.client.post(self.url("contents"), {"group": group["id"], "process_step": self.process.pk,
+                                                                    "item_library": self.item.pk}, format="json")
+                self.assertIn("process_step", mismatch.data)
+                active = self.client.get(self.url("contents"), {"inspection_category": category.pk,
+                                                               "is_effective": "true"}).data["data"]["records"]
+                self.assertEqual({row["id"] for row in active}, {child["id"], with_step["id"]})
+        for resource in ("content-groups", "contents", "category-settings"):
+            for step in ({}, {"process_step": None}):
+                payload = {"inspection_category": self.category.pk, **step}
+                if resource != "category-settings":
+                    payload["check_method"] = self.method.pk
+                if resource == "contents":
+                    payload["item_library"] = self.item.pk
+                denied = self.client.post(self.url(resource), payload, format="json")
+                self.assertEqual(denied.status_code, 400, denied.data)
+                self.assertIn("process_step", denied.data)
+
+    def test_no_step_database_uniqueness_for_common_and_product(self):
+        category = InspectionCategory.objects.create(code="NO-STEP-DB", name="发货检", work_type="SHIPMENT")
+        for index, material in enumerate((None, self.material)):
+            scope = dict(material=material, inspection_category=category, check_method=self.method)
+            group = PqcInspectionContentGroup.objects.create(**scope)
+            with self.assertRaises(IntegrityError), transaction.atomic():
+                PqcInspectionContentGroup.objects.create(**scope)
+            item = dict(group=group, value_type="TEXT", standard="无裂痕")
+            PqcInspectionContent.objects.create(**item, item_name=" Surface ", code=f"NO-STEP-DB-{index}")
+            with self.assertRaises(IntegrityError), transaction.atomic():
+                PqcInspectionContent.objects.create(**item, item_name="surface", code=f"NO-STEP-DB-DUP-{index}")
+
+    def test_group_and_child_require_nonincoming_ownership_but_legacy_edit_works(self):
+        for owner in ("", "INCOMING"):
+            category = InspectionCategory.objects.create(code=f"TEST-{owner or 'EMPTY'}", name=owner or "未归属", work_type=owner)
+            payload = {**self.scope(None), "check_method": self.method.pk, "inspection_category": category.pk}
+            self.assertEqual(self.client.post(self.url("content-groups"), payload, format="json").status_code, 400)
+            child = PqcInspectionContent.objects.create(
+                code=f"PQC-LEGACY-{owner or 'EMPTY'}", process_step=self.process, check_method=self.method,
+                inspection_category=category, item_name="已有项目", value_type="TEXT", standard="原标准",
+            )
+            changed = self.client.patch(self.url("contents", child.pk), {"remark": "历史仍可更正"}, format="json")
+            self.assertEqual(changed.status_code, 200, changed.data)
+            blocked = self.client.post(self.url("contents"), {"group": child.group_id, "item_library": self.item.pk}, format="json")
+            self.assertEqual(blocked.status_code, 400, blocked.data)
+            self.assertEqual(PqcInspectionContentGroup.objects.filter(inspection_category=category).count(), 1)
 
     def test_contents_override_display_and_standard_pagination(self):
         common = self.api_create("contents", self.content_payload(None))
@@ -82,7 +239,7 @@ class PqcApiTests(APITestCase):
         common_setting, _, common = self.linked_configuration(None)
         _, product_content, _ = self.linked_configuration(self.material.pk)
         other_process = ProcessStep.objects.create(code="STEP-PACK", name="包装")
-        other_category = InspectionCategory.objects.create(code="PATROL", name="巡检")
+        other_category = InspectionCategory.objects.create(code="PATROL", name="巡检", work_type="PROCESS")
         wrong_process = self.api_create("contents", {**self.content_payload(None), "process_step": other_process.pk})
         wrong_category = self.api_create("contents", {**self.content_payload(None), "inspection_category": other_category.pk})
         for content in (product_content, wrong_process, wrong_category):

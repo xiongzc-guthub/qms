@@ -13,6 +13,9 @@ from django.core.validators import MaxValueValidator, MinValueValidator, RegexVa
 from django.db import models
 from simple_history.models import HistoricalRecords
 
+from .mes_product import MesProductDefinition
+from .mes_supplier import MesSupplierFields
+
 from .constants import (
     CODE_PREFIX,
     MATERIAL_STATUS_CHOICES,
@@ -74,7 +77,7 @@ class MaterialCategory(models.Model):
         super().save(*args, **kwargs)
 
 
-class Material(models.Model):
+class Material(MesProductDefinition):
     """物料主数据。覆盖原料、半成品、成品、辅料、包材。"""
 
     # ---- 标识信息 ----
@@ -262,7 +265,7 @@ class Personnel(DirectoryEntry):
         db_table_comment = "人员业务主数据，独立于系统登录用户，不分配账号或权限"
 
 
-class Supplier(DirectoryEntry):
+class Supplier(DirectoryEntry, MesSupplierFields):
     """本地供应商资料，不更改历史到货数据。"""
 
     contact_name = models.CharField("联系人", max_length=64, blank=True, db_comment="供应商业务联系人姓名")

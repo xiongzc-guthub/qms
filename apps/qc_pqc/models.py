@@ -1,11 +1,27 @@
 """PQC 配置，不触发质检单。范围为空物料时是独立的通用范围。"""
-from django.db import models
+from django.core.exceptions import ValidationError
+from django.db import models, router, transaction
 from django.db.models.functions import Lower, Trim
 
+from apps.qc_config.models import InspectionCategory
 from apps.qc_item.constants import VALUE_TYPE_CHOICES
 
 
 SCOPE_FIELDS = ("material", "process_step", "inspection_category")
+GROUP_SCOPE_FIELDS = (*SCOPE_FIELDS, "check_method")
+_PROCESS_STEP_REQUIRED = "过程检类别必须选择工序。"
+_OPTIONAL_STEP_COMMENT = "适用的工序；仅过程检类别必填，其他类别为空匹配无工序范围"
+
+
+def missing_required_process_step(category, step_id):
+    return step_id is None and category is not None and category.work_type == InspectionCategory.WorkType.PROCESS
+
+
+def _validate_process_step(scope):
+    if scope.process_step_id is None and scope.inspection_category_id and missing_required_process_step(
+        scope.inspection_category, scope.process_step_id,
+    ):
+        raise ValidationError({"process_step": _PROCESS_STEP_REQUIRED})
 
 
 class PqcConfiguration(models.Model):
@@ -46,12 +62,80 @@ class PqcScope(PqcConfiguration):
         return (
             self.is_active
             and (self.material_id is None or self.material.status == "ENABLED")
-            and self.process_step.is_active
+            and self.step_is_effective
             and self.inspection_category.is_active
         )
 
+    @property
+    def step_is_effective(self):
+        return self.process_step.is_active
+
+
+class PqcInspectionContentGroup(models.Model):
+    id = models.BigAutoField("主键", primary_key=True, db_comment="记录唯一标识")
+    material = models.ForeignKey(
+        "masterdata.Material", verbose_name="产品物料", on_delete=models.PROTECT,
+        null=True, blank=True, related_name="+", db_comment="适用的产品物料；为空表示通用范围",
+    )
+    process_step = models.ForeignKey(
+        "qc_config.ProcessStep", verbose_name="工序", on_delete=models.PROTECT,
+        null=True, blank=True, related_name="+", db_comment=_OPTIONAL_STEP_COMMENT,
+    )
+    inspection_category = models.ForeignKey(
+        "qc_config.InspectionCategory", verbose_name="检验类别", on_delete=models.PROTECT,
+        related_name="+", db_comment="适用的检验类别",
+    )
+    check_method = models.ForeignKey(
+        "qc_config.CheckMethod", verbose_name="检查方法", on_delete=models.PROTECT,
+        related_name="+", db_comment="组内检验项目采用的检查方法",
+    )
+    created_at = models.DateTimeField("创建时间", auto_now_add=True, db_comment="记录创建时间")
+    updated_at = models.DateTimeField("更新时间", auto_now=True, db_comment="记录最后修改时间")
+
+    class Meta:
+        verbose_name = "过程检验内容配置组"
+        verbose_name_plural = verbose_name
+        db_table_comment = "过程检验内容配置主表，按产品（空为通用）、工序、检验类别和检查方法组织项目；不控制启用状态"
+        ordering = ["-id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=GROUP_SCOPE_FIELDS, condition=models.Q(material__isnull=False),
+                name="pqc_group_unique_material",
+            ),
+            models.UniqueConstraint(
+                fields=GROUP_SCOPE_FIELDS[1:], condition=models.Q(material__isnull=True),
+                name="pqc_group_unique_common",
+            ),
+            models.UniqueConstraint(
+                fields=("material", "inspection_category", "check_method"),
+                condition=models.Q(material__isnull=False, process_step__isnull=True),
+                name="pqc_group_unique_material_no_step",
+            ),
+            models.UniqueConstraint(
+                fields=("inspection_category", "check_method"),
+                condition=models.Q(material__isnull=True, process_step__isnull=True),
+                name="pqc_group_unique_common_no_step",
+            ),
+        ]
+
+    def clean(self):
+        super().clean()
+        _validate_process_step(self)
+
+    def save(self, *args, **kwargs):
+        _validate_process_step(self)
+        return super().save(*args, **kwargs)
+
 
 class PqcInspectionContent(PqcScope):
+    process_step = models.ForeignKey(
+        "qc_config.ProcessStep", verbose_name="工序", on_delete=models.PROTECT,
+        null=True, blank=True, related_name="+", db_comment=_OPTIONAL_STEP_COMMENT,
+    )
+    group = models.ForeignKey(
+        PqcInspectionContentGroup, verbose_name="检验内容配置组", on_delete=models.PROTECT,
+        related_name="contents", db_comment="所属过程检验内容配置组；明细兼容字段与组范围一致",
+    )
     item_library = models.ForeignKey(
         "qc_item.QcItemLibrary", verbose_name="来源库项目", on_delete=models.PROTECT,
         null=True, blank=True, related_name="+", db_comment="兼容旧接口的来源项目，判定信息保存在本行",
@@ -82,7 +166,7 @@ class PqcInspectionContent(PqcScope):
     class Meta:
         verbose_name = "过程检验内容"
         verbose_name_plural = verbose_name
-        db_table_comment = "过程检验内容表，按产品、工序和检验类别直接定义检验项目及检查方法"
+        db_table_comment = "过程检验内容明细，所属组定义适用范围及检查方法；保留平铺范围以兼容控制计划和作业解析"
         ordering = ["sort_order", "id"]
         constraints = [
             models.UniqueConstraint(
@@ -95,11 +179,52 @@ class PqcInspectionContent(PqcScope):
                 condition=models.Q(material__isnull=True, legacy_name_conflict=False),
                 name="pqc_content_unique_name_common",
             ),
+            models.UniqueConstraint(
+                Lower(Trim("item_name")), "material", "inspection_category",
+                condition=models.Q(material__isnull=False, process_step__isnull=True, legacy_name_conflict=False),
+                name="pqc_content_unique_name_material_no_step",
+            ),
+            models.UniqueConstraint(
+                Lower(Trim("item_name")), "inspection_category",
+                condition=models.Q(material__isnull=True, process_step__isnull=True, legacy_name_conflict=False),
+                name="pqc_content_unique_name_common_no_step",
+            ),
         ]
+
+    def clean(self):
+        super().clean()
+        _validate_process_step(self.group if self.group_id else self)
+
+    def save(self, *args, **kwargs):
+        # 旧调用仍可用平铺范围创建；显式组则是范围的唯一来源。
+        scope_names = {name for field in ("group", *GROUP_SCOPE_FIELDS) for name in (field, f"{field}_id")}
+        updated = kwargs.get("update_fields")
+        if updated is not None and not scope_names.intersection(updated):
+            return super().save(*args, **kwargs)
+        alias = kwargs.get("using") or router.db_for_write(type(self), instance=self)
+        groups = PqcInspectionContentGroup.objects.using(alias)
+        with transaction.atomic(using=alias):
+            if not self.group_id:
+                selection = {f"{field}_id": getattr(self, f"{field}_id") for field in GROUP_SCOPE_FIELDS}
+                group, _ = groups.get_or_create(**selection)
+                self.group = group
+            group = groups.select_for_update().get(pk=self.group_id)
+            _validate_process_step(group)
+            for field in GROUP_SCOPE_FIELDS:
+                setattr(self, f"{field}_id", getattr(group, f"{field}_id"))
+            if updated is not None:
+                kwargs["update_fields"] = set(updated) | {"group", *GROUP_SCOPE_FIELDS}
+            return super().save(*args, **kwargs)
 
     @property
     def is_effective(self):
         return super().is_effective and self.check_method.is_active
+
+    @property
+    def step_is_effective(self):
+        if self.process_step_id is None:
+            return not missing_required_process_step(self.inspection_category, None)
+        return super().step_is_effective
 
     @property
     def effective_standard(self):

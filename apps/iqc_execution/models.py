@@ -173,3 +173,42 @@ class InspectionAudit(ExecutionRecord):
         verbose_name_plural = verbose_name
         db_table_comment = "来料检验操作审计，保存操作人、时间及变更前后内容"
         ordering = ["-created_at", "-id"]
+
+
+class InspectionAttachment(ExecutionRecord):
+    sample = models.ForeignKey(
+        InspectionSample, on_delete=models.PROTECT, related_name="attachments",
+        verbose_name="检验样本", db_comment="附件所属的来料检验样本编号",
+    )
+    item_id = models.PositiveBigIntegerField(
+        "冻结项目编号", db_comment="取样时冻结在样本所属检查方法中的点检项目编号，不引用当前配置",
+    )
+    filename = models.CharField("附件文件名", max_length=255, db_comment="上传时校验过的显示文件名，不是存储路径")
+    content_type = models.CharField("文件类型", max_length=128, db_comment="服务端校验后识别的文件媒体类型")
+    size = models.PositiveIntegerField("文件大小", db_comment="附件实际字节数，单文件最多 10 MiB")
+    sha256 = models.CharField("文件摘要", max_length=64, db_comment="文件内容的 SHA-256 十六进制摘要，用于审计")
+    content = models.BinaryField("附件内容", db_comment="私有附件二进制内容，仅可通过授权检验接口下载")
+    uploaded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+",
+        verbose_name="上传人", db_comment="上传附件的用户编号",
+    )
+    uploaded_at = models.DateTimeField("上传时间", auto_now_add=True, db_comment="上传附件的时间")
+    deleted_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name="+",
+        verbose_name="移除人", db_comment="逻辑移除附件的用户编号；活动附件为空",
+    )
+    deleted_at = models.DateTimeField("移除时间", null=True, blank=True, db_comment="逻辑移除附件的时间；活动附件为空")
+
+    class Meta:
+        verbose_name = "来料检验样本项目附件"
+        verbose_name_plural = verbose_name
+        db_table_comment = "来料检验单下按样本与冻结点检项目关联的私有附件，移除后仍保留取证记录"
+        ordering = ["id"]
+        indexes = [models.Index(fields=["sample", "item_id", "deleted_at"], name="iqce_attachment_point_idx")]
+        constraints = [
+            models.CheckConstraint(condition=models.Q(item_id__gt=0), name="iqce_attachment_item_positive"),
+            models.CheckConstraint(condition=models.Q(size__gt=0, size__lte=10 * 1024 * 1024), name="iqce_attachment_size_valid"),
+            models.CheckConstraint(condition=(models.Q(deleted_at__isnull=True, deleted_by__isnull=True) |
+                                              models.Q(deleted_at__isnull=False, deleted_by__isnull=False)),
+                                   name="iqce_attachment_deletion_valid"),
+        ]

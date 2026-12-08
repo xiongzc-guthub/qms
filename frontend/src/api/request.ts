@@ -1,5 +1,6 @@
 import axios from 'axios'
 import { ElMessage } from 'element-plus'
+import { pdaReturnTo } from '@/composables/usePdaAccess'
 
 // 统一请求封装：自动带令牌、401 自动回登录页
 const request = axios.create({
@@ -26,8 +27,9 @@ request.interceptors.response.use(
     if (status === 401 && !isLoginRequest) {
       localStorage.removeItem('qms_token')
       ElMessage.warning('登录已失效，请重新登录')
-      if (location.hash !== '#/login') {
-        location.hash = '#/login'
+      if (!/^#\/login(?:\?|$)/.test(location.hash)) {
+        const redirect = pdaReturnTo(location.hash.slice(1))
+        location.hash = redirect ? `#/login?redirect=${encodeURIComponent(redirect)}` : '#/login'
       }
     }
     return Promise.reject(error)

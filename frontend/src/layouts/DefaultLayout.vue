@@ -67,7 +67,7 @@ watch(() => route.path, (path) => {
       <div class="workspace">
         <div class="qms-main">
           <!-- :key 绑定刷新计数器：顶栏点「刷新」时只重挂载当前页面，标签页不丢 -->
-          <router-view :key="ui.refreshKey" />
+          <router-view :key="$route.meta.workType ? `${$route.meta.workType}:${ui.refreshKey}` : ui.refreshKey" />
         </div>
       </div>
     </div>

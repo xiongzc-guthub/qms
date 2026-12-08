@@ -1,8 +1,10 @@
 """公共配置接口：关联写入使用主键，读取同时提供中文名称。"""
+from django.db import transaction
 from rest_framework import serializers
 
 from apps.business_codes.serializers import BusinessCodeSerializerMixin
 
+from .category_ownership import CategoryReferences
 from .models import CheckMethod, InspectionCategory, ProcessScrapRule, ProcessStep, ScrapAttribute, ScrapType
 
 
@@ -19,8 +21,45 @@ class NamedEntrySerializer(BusinessCodeSerializerMixin, serializers.ModelSeriali
 
 
 class InspectionCategorySerializer(NamedEntrySerializer):
+    work_type = serializers.ChoiceField(choices=InspectionCategory.WorkType.choices, required=False)
+    work_type_name = serializers.CharField(source="get_work_type_display", read_only=True)
+    work_type_candidates = serializers.SerializerMethodField()
+    work_type_locked = serializers.SerializerMethodField()
+
     class Meta(NamedEntrySerializer.Meta):
         model = InspectionCategory
+        fields = NamedEntrySerializer.Meta.fields + (
+            "work_type", "work_type_name", "work_type_candidates", "work_type_locked",
+        )
+
+    def _candidates(self, instance):
+        if not hasattr(instance, "_ownership_candidates"):
+            instance._ownership_candidates = CategoryReferences(instance).candidates
+        return instance._ownership_candidates
+
+    def get_work_type_candidates(self, instance):
+        return self._candidates(instance)
+
+    def get_work_type_locked(self, instance):
+        return bool(self._candidates(instance))
+
+    def validate(self, attrs):
+        if self.instance is None and "work_type" not in attrs:
+            raise serializers.ValidationError({"work_type": "请选择检验作业归属。"})
+        return super().validate(attrs)
+
+    @transaction.atomic
+    def update(self, instance, validated_data):
+        # 与关联配置写入使用同一类别行锁；不能根据表单载入时看到的旧引用状态改归属。
+        locked = InspectionCategory.objects.select_for_update().get(pk=instance.pk)
+        requested = validated_data.get("work_type", locked.work_type)
+        if requested != locked.work_type:
+            candidates = CategoryReferences(locked).candidates
+            if len(candidates) > 1:
+                raise serializers.ValidationError({"work_type": "该类别存在多个作业的历史引用，不能直接改分；请先核对引用。"})
+            if candidates and (locked.work_type or requested != candidates[0]):
+                raise serializers.ValidationError({"work_type": "该类别已被引用，只能保留实际作业归属。"})
+        return super().update(locked, validated_data)
 
 
 class CheckMethodSerializer(NamedEntrySerializer):

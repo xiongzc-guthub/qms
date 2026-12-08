@@ -1,0 +1,65 @@
+/* Hallmark · shape: app screen · genre: industrial utility · theme: existing QMS blue · signature: grouped touch launcher */
+/* Critique: separate entry, query, and commitment; keep dense records readable at 360px. */
+.pda-shell {
+  --pda-blue: #1266d8;
+  --pda-blue-pressed: #0c4eae;
+  --pda-tint: #eaf3ff;
+  --pda-bg: #f1f4f8;
+  --pda-surface: #ffffff;
+  --pda-ink: #162439;
+  --pda-muted: #52637a;
+  --pda-line: #dce4ef;
+  --pda-success: #126845;
+  --pda-success-bg: #e6f6ee;
+  --pda-warning: #754607;
+  --pda-warning-bg: #fff3d7;
+  --pda-danger: #af2136;
+  --pda-danger-bg: #fff0f1;
+  --pda-on-blue: #ffffff;
+  --pda-focus: #135fcc;
+  --pda-max: 680px;
+  min-height: 100dvh;
+  background: var(--pda-bg);
+  color: var(--pda-ink);
+  font-size: 16px;
+  overflow-wrap: anywhere;
+}
+html:has(.pda-shell), body:has(.pda-shell) { overflow-x: clip; }
+.pda-shell :where(a, button, input, select, textarea):focus-visible {
+  outline: 2px solid var(--pda-focus);
+  outline-offset: 2px;
+}
+.pda-shell__header { background: var(--pda-blue); color: var(--pda-on-blue); }
+.pda-shell__bar {
+  max-width: var(--pda-max);
+  min-height: 54px;
+  box-sizing: border-box;
+  margin: auto;
+  padding: 4px 12px;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.pda-shell__heading { flex: 1; min-width: 0; margin: 0; font-size: 18px; line-height: 1.3; overflow-wrap: break-word; }
+.pda-shell__bar button, .pda-shell__link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+  text-decoration: none;
+  cursor: pointer;
+}
+.pda-shell__bar button:hover, .pda-shell__link:hover { background: var(--pda-blue-pressed); }
+.pda-shell__bar :where(a, button):focus-visible { outline-color: var(--pda-on-blue); }
+.pda-shell__icon { width: 19px; height: 19px; flex: none; }
+.pda-shell__content { max-width: var(--pda-max); box-sizing: border-box; margin: auto; padding: 10px 10px max(12px, env(safe-area-inset-bottom)); }
+.pda-shell__offline { margin: 0 0 9px; padding: 10px 12px; color: var(--pda-warning); background: var(--pda-warning-bg); border-radius: 4px; }

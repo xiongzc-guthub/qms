@@ -32,11 +32,37 @@ class NamedEntry(ConfigEntry):
         return self.name
 
 
+class InspectionWorkType(models.TextChoices):
+    INCOMING = "INCOMING", "来料检"
+    PROCESS = "PROCESS", "过程检"
+    LAST_PIECE = "LAST_PIECE", "末件检"
+    FINISHED_RECEIPT = "FINISHED_RECEIPT", "完工入库检"
+    SHIPMENT = "SHIPMENT", "发货检"
+    TRANSFER = "TRANSFER", "移库检"
+    SALES_RETURN = "SALES_RETURN", "销售退货检"
+    PRODUCTION_RETURN = "PRODUCTION_RETURN", "生产退料检"
+    EXCESS_RETURN = "EXCESS_RETURN", "余料退库检"
+
+
 class InspectionCategory(NamedEntry):
+    WorkType = InspectionWorkType
+
+    work_type = models.CharField(
+        "作业归属", max_length=17, choices=WorkType.choices, blank=True, default="", db_index=True,
+        help_text="每个类别只归属一种检验作业。空值仅保留给未完成归属确认的历史类别。",
+        db_comment="检验类别唯一归属的作业类型；空字符串表示待确认的历史类别",
+    )
+
     class Meta(NamedEntry.Meta):
         verbose_name = "检验类别"
         verbose_name_plural = verbose_name
-        db_table_comment = "公共检验类别定义；供 IQC、PQC 引用"
+        db_table_comment = "公共检验类别定义；每个类别归属一种检验作业"
+        constraints = NamedEntry.Meta.constraints + [
+            models.CheckConstraint(
+                condition=models.Q(work_type__in=["", *InspectionWorkType.values]),
+                name="inspectioncategory_valid_work_type",
+            ),
+        ]
 
 
 class CheckMethod(NamedEntry):

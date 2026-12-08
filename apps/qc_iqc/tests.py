@@ -36,6 +36,53 @@ class IqcDefinitionApiTests(APITestCase):
             "check_method": self.method.pk, "item": self.item.pk,
         }
 
+    def test_shipment_only_category_cannot_be_added_to_iqc(self):
+        from apps.qc_order.models import ShipmentCategory
+
+        ShipmentCategory.objects.create(inspection_category=self.category)
+        common = self.content_payload()
+        for url, data in ((self.groups_url, {k: v for k, v in common.items() if k != 'item'}),
+                          (self.contents_url, common),
+                          (self.ratios_url, {'category': self.category.pk, 'ratio_percent': '20'})):
+            response = self.client.post(url, data, format='json')
+            self.assertEqual(response.status_code, 400, response.data)
+            self.assertIn('category', response.data)
+        self.assertFalse(IqcContentGroup.objects.exists())
+        self.assertFalse(IqcSamplingRatio.objects.exists())
+        category_url = reverse('inspection-category-list')
+        general = self.client.get(category_url).json()['data']['records']
+        scoped = self.client.get(category_url, {'scope': 'iqc'}).json()['data']['records']
+        self.assertIn(self.category.pk, [row['id'] for row in general])
+        self.assertNotIn(self.category.pk, [row['id'] for row in scoped])
+
+    def test_transfer_category_cannot_be_bound_or_selected_in_iqc(self):
+        from apps.qc_order.models import TransferCategory
+
+        TransferCategory.objects.create(inspection_category=self.category)
+        common = self.content_payload()
+        for url, data in ((self.groups_url, {k: v for k, v in common.items() if k != 'item'}),
+                          (self.contents_url, common),
+                          (self.ratios_url, {'category': self.category.pk, 'ratio_percent': '20'})):
+            response = self.client.post(url, data, format='json')
+            self.assertEqual(response.status_code, 400, response.data)
+            self.assertIn('category', response.data)
+        scoped = self.client.get(reverse('inspection-category-list'), {'scope': 'iqc'}).json()['data']['records']
+        self.assertNotIn(self.category.pk, [row['id'] for row in scoped])
+
+    def test_sales_return_category_is_excluded_from_iqc_definitions(self):
+        from apps.qc_order.models import SalesReturnCategory
+
+        SalesReturnCategory.objects.create(inspection_category=self.category)
+        common = self.content_payload()
+        for url, data in ((self.groups_url, {k: v for k, v in common.items() if k != 'item'}),
+                          (self.contents_url, common),
+                          (self.ratios_url, {'category': self.category.pk, 'ratio_percent': '20'})):
+            response = self.client.post(url, data, format='json')
+            self.assertEqual(response.status_code, 400, response.data)
+            self.assertIn('category', response.data)
+        scoped = self.client.get(reverse('inspection-category-list'), {'scope': 'iqc'}).json()['data']['records']
+        self.assertNotIn(self.category.pk, [row['id'] for row in scoped])
+
     def test_content_requirements_and_combination(self):
         created = self.client.post(self.contents_url, self.content_payload(), format="json")
         self.assertEqual(created.status_code, 201, created.data)

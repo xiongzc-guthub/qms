@@ -226,11 +226,11 @@ const definitions = {
 } as const
 const lookupDefs = {
   material: { label: '产品物料', endpoint: '/md/materials/', filter: { status: 'ENABLED' } },
-  category: { label: '检验类别', endpoint: '/qc/config/categories/', filter: { is_active: 'true' } },
+  category: { label: '检验类别', endpoint: '/qc/config/categories/', filter: { is_active: 'true', scope: 'iqc' } },
   check_method: { label: '检查方法', endpoint: '/qc/config/check-methods/', filter: { is_active: 'true' } },
 } as const
 const valueTypes = [
-  { value: 'NUMERIC', label: '数值' }, { value: 'TEXT', label: '文本' }, { value: 'SELECT', label: '选项' },
+  { value: 'NUMERIC', label: '数值' }, { value: 'TEXT', label: '选项文本' }, { value: 'SELECT', label: '选项' },
 ] as const
 const limitKeys = ['upper_limit', 'lower_limit'] as const
 const pageSizes = [20, 30, 50, 100]

@@ -140,10 +140,17 @@
             </div>
           </el-form-item>
           <el-form-item label="供应商编码" prop="supplier_code" required :error="fieldErrors.supplier_code">
-            <el-input v-model="form.supplier_code" :maxlength="64" @input="clearFieldError('supplier_code')" />
+            <el-select :model-value="form.supplier_code || undefined" remote filterable clearable class="material-select"
+              placeholder="搜索供应商编码或名称" aria-label="搜索供应商编码或名称" :loading="supplierLookup.loading" :remote-method="lookupSuppliers"
+              @visible-change="openSupplierOptions" @update:model-value="chooseSupplier">
+              <el-option v-for="option in supplierOptions" :key="option.id" :label="`${option.code} / ${option.name}`" :value="option.code" />
+            </el-select>
+            <div v-if="supplierLookup.error" class="field-error field-note" role="alert">
+              {{ supplierLookup.error }} <el-button link type="primary" @click="lookupSuppliers(supplierLookup.term)">重试</el-button>
+            </div>
           </el-form-item>
-          <el-form-item label="供应商名称" prop="supplier_name" :error="fieldErrors.supplier_name">
-            <el-input v-model="form.supplier_name" :maxlength="128" @input="clearFieldError('supplier_name')" />
+          <el-form-item label="供应商名称">
+            <el-input :model-value="form.supplier_name" readonly />
           </el-form-item>
           <el-form-item label="预计到货日期" prop="expected_date" :error="fieldErrors.expected_date">
             <el-date-picker v-model="form.expected_date" type="date" value-format="YYYY-MM-DD" @change="clearFieldError('expected_date')" />
@@ -185,7 +192,7 @@ type Arrival = {
 }
 type MethodSection = { category_name: string; required: boolean; ratio_percent: number | string | null; suggested_count: number | null; item_names: string[] }
 type SamplingMethod = { id: number; name: string; sections: MethodSection[]; suggested_count: number | null }
-type SampleDraft = { methods: SamplingMethod[]; received_qty: number }
+type SampleDraft = { methods: SamplingMethod[]; received_qty: number; fingerprint?: string }
 type Inspection = { id: number; number: string }
 type MaterialOption = { id: number; code: string; name: string; status: string }
 type Page<T> = { records: T[]; total: number }
@@ -290,7 +297,7 @@ function reset() { keyword.value = ''; status.value = ''; search() }
 function changePage(next: number) { if (next !== page.value && !submitting.value) { closeSampling(); page.value = next; void load() } }
 function changePageSize(next: number) { if (next !== pageSize.value && !submitting.value) { closeSampling(); pageSize.value = next; page.value = 1; void load() } }
 
-const sampling = reactive({ rowId: null as number | null, quantity: null as number | null,
+const sampling = reactive({ rowId: null as number | null, quantity: null as number | null, fingerprint: undefined as string | undefined,
   methods: [] as SamplingMethod[], counts: {} as Record<number, string>, methodErrors: {} as Record<number, string>,
   loading: false, loadFailed: false, error: '' })
 const expandedKeys = computed(() => sampling.rowId === null ? [] : [sampling.rowId])
@@ -313,6 +320,7 @@ async function openSampling(row: Arrival, reload = false) {
   const sequence = ++sampleSequence
   sampling.rowId = row.id
   sampling.quantity = null
+  sampling.fingerprint = undefined
   sampling.methods = []
   sampling.counts = {}
   sampling.methodErrors = {}
@@ -325,6 +333,7 @@ async function openSampling(row: Arrival, reload = false) {
     if (!alive || sequence !== sampleSequence) return
     if (!Array.isArray(draft?.methods) || !Number.isSafeInteger(draft.received_qty) || draft.received_qty < 1) throw new Error('取样配置格式无效')
     sampling.quantity = draft.received_qty
+    sampling.fingerprint = draft.fingerprint
     sampling.methods = draft.methods
     for (const method of draft.methods) sampling.counts[method.id] = method.suggested_count == null ? '' : String(method.suggested_count)
   } catch (error) {
@@ -362,7 +371,7 @@ function samplingPayload() {
   })
   if (Object.keys(sampling.methodErrors).length) { sampling.error = '请检查各方法的取样数量。'; return }
   if (!methods.some((method) => method.sample_count > 0)) { sampling.error = '请至少选择一种方法，并填写大于 0 的取样数量。'; return }
-  return { methods }
+  return { methods, fingerprint: sampling.fingerprint }
 }
 async function submitSampling(row: Arrival) {
   if (submitting.value || sampling.loading || row.id !== sampling.rowId || sampled(row)) return
@@ -396,6 +405,14 @@ const saving = ref(false)
 const editorError = ref('')
 const fieldErrors = reactive<Record<string, string>>({})
 const materialLookup = reactive({ options: [] as MaterialOption[], selected: null as MaterialOption | null, term: '', loading: false, error: '' })
+type SupplierOption = Pick<MaterialOption, 'id' | 'code' | 'name'>
+const emptySupplierLookup = () => ({ options: [] as SupplierOption[], selected: null as SupplierOption | null, term: '', loading: false, error: '' })
+const supplierLookup = reactive(emptySupplierLookup())
+let supplierSequence = 0
+const supplierOptions = computed(() => {
+  const selected = supplierLookup.selected
+  return selected && !supplierLookup.options.some((option) => option.code === selected.code) ? [selected, ...supplierLookup.options] : supplierLookup.options
+})
 let materialSequence = 0
 const materialOptions = computed(() => {
   const selected = materialLookup.selected
@@ -407,6 +424,8 @@ function clearFieldErrors() { Object.keys(fieldErrors).forEach((key) => delete f
 function openArrivalEditor() {
   if (saving.value || submitting.value) return
   materialSequence++
+  supplierSequence++
+  Object.assign(supplierLookup, emptySupplierLookup())
   Object.assign(form, newArrival())
   Object.assign(materialLookup, { options: [], selected: null, term: '', loading: false, error: '' })
   clearFieldErrors()
@@ -435,16 +454,42 @@ async function lookupMaterials(term: string) {
     }
   } finally { if (alive && sequence === materialSequence) materialLookup.loading = false }
 }
+function openSupplierOptions(visible: boolean) {
+  if (visible) void lookupSuppliers('')
+}
+function chooseSupplier(value: unknown) {
+  const selected = supplierOptions.value.find((option) => option.code === value) ?? null
+  supplierLookup.selected = selected
+  form.supplier_code = selected?.code ?? ''
+  form.supplier_name = selected?.name ?? ''
+  clearFieldError('supplier_code')
+}
+async function lookupSuppliers(term: string) {
+  if (!editorVisible.value) return
+  const sequence = ++supplierSequence
+  supplierLookup.term = term.trim()
+  supplierLookup.loading = true
+  supplierLookup.error = ''
+  try {
+    const list = await getPage<SupplierOption>(`${endpoint}supplier-options/`, { page: 1, pageSize: 40, search: supplierLookup.term || undefined })
+    if (alive && sequence === supplierSequence && editorVisible.value) supplierLookup.options = list.records
+  } catch (error) {
+    if (alive && sequence === supplierSequence && editorVisible.value) {
+      supplierLookup.options = []
+      supplierLookup.error = errorMessage(error, '加载供应商失败。')
+    }
+  } finally { if (alive && sequence === supplierSequence) supplierLookup.loading = false }
+}
 function arrivalPayload() {
   if (!form.po_number.trim()) fieldErrors.po_number = '请输入采购单号。'
   if (form.material === null) fieldErrors.material = '请选择启用的产品物料。'
-  if (!form.supplier_code.trim()) fieldErrors.supplier_code = '请输入供应商编码。'
+  if (!form.supplier_code) fieldErrors.supplier_code = '请选择启用的供应商。'
   const receivedQty = integer(form.received_qty)
   if (!receivedQty || receivedQty > 2_147_483_647) fieldErrors.received_qty = '请输入 1–2147483647 之间的整数。'
   if (!form.received_at || Number.isNaN(form.received_at.getTime())) fieldErrors.received_at = '请选择实际到货时间。'
   if (Object.keys(fieldErrors).length) return
   return { po_number: form.po_number.trim(), project_name: form.project_name.trim(), material: form.material,
-    supplier_code: form.supplier_code.trim(), supplier_name: form.supplier_name.trim(), expected_date: form.expected_date || null,
+    supplier_code: form.supplier_code, expected_date: form.expected_date || null,
     received_qty: receivedQty, received_at: form.received_at?.toISOString(), lot_no: form.lot_no.trim() }
 }
 async function saveArrival() {
