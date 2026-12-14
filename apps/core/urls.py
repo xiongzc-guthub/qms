@@ -6,7 +6,7 @@ from .authentication import QmsTokenRefreshSerializer
 from .column_preferences import ColumnPreferenceView
 from .layout_preferences import LayoutPreferenceView
 from .user_management import ChangePasswordView, UserManagementViewSet
-from .views import LoginView, LogoutView, MeView, MenuViewSet, RoleViewSet
+from .views import LoginView, LogoutView, MeView, MenuViewSet, RoleViewSet, VersionView
 
 router = DefaultRouter()
 router.register("roles", RoleViewSet, basename="role")
@@ -18,6 +18,7 @@ urlpatterns = [
     path("auth/refresh", TokenRefreshView.as_view(serializer_class=QmsTokenRefreshSerializer), name="token-refresh"),
     path("auth/change-password", ChangePasswordView.as_view(), name="change-password"),
     path("auth/me", MeView.as_view(), name="me"),
+    path("auth/version", VersionView.as_view(), name="app-version"),
     path("auth/logout", LogoutView.as_view(), name="logout"),
     path("auth/layout/", LayoutPreferenceView.as_view(), name="auth-layout"),
     path("prefs/columns/", ColumnPreferenceView.as_view(), name="prefs-columns"),

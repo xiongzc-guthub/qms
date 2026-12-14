@@ -114,6 +114,12 @@ SPECTACULAR_SETTINGS = {
 }
 
 # 仅开发环境允许账号管理接口使用通用临时密码；生产必须配置不同口令。
+
+# 系统版本号：页面「版本号」显示用，部署时可用环境变量覆盖。
+QMS_APP_VERSION = os.environ.get("QMS_APP_VERSION", "1.0.0")
+# 前端包版本，便于对照页面与后端是否同一次发布。
+QMS_FRONTEND_VERSION = os.environ.get("QMS_FRONTEND_VERSION", "1.0.0")
+
 QMS_ACCOUNT_INITIAL_PASSWORD = os.environ.get("QMS_ACCOUNT_INITIAL_PASSWORD")
 
 # 默认 30 条一页，与参考站一致

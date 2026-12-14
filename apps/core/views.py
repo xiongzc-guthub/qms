@@ -1,4 +1,6 @@
 """基础接口：登录、当前用户、菜单树、角色与菜单管理。"""
+import django
+from django.conf import settings
 from django.db import transaction
 from django.db.models import Count, Q
 from drf_spectacular.utils import extend_schema
@@ -60,6 +62,24 @@ class MeResponseSerializer(serializers.Serializer):
     data = serializers.DictField()
 
 
+class VersionSerializer(serializers.Serializer):
+    """系统版本信息，供顶栏「版本号」显示。"""
+
+    version = serializers.CharField()
+    environment = serializers.CharField()
+    django = serializers.CharField()
+    frontend = serializers.CharField()
+
+
+def version_info():
+    return {
+        "version": settings.QMS_APP_VERSION,
+        "environment": "开发" if settings.DEBUG else "生产",
+        "django": django.get_version(),
+        "frontend": settings.QMS_FRONTEND_VERSION,
+    }
+
+
 class MeView(GenericAPIView):
     """GET /api/v1/auth/me  刷新页面时恢复用户信息与菜单。"""
 
@@ -76,6 +96,16 @@ class MeView(GenericAPIView):
                 "menus": [] if request.user.must_change_password else request.user.menu_tree(),
             },
         })
+
+
+class VersionView(APIView):
+    """GET /api/v1/auth/version  顶栏「版本号」显示用，登录后可见。"""
+
+    permission_classes = [IsAuthenticated]
+
+    @extend_schema(responses={200: VersionSerializer})
+    def get(self, request):
+        return Response({"code": 0, "msg": "", "data": version_info()})
 
 
 class LogoutView(APIView):

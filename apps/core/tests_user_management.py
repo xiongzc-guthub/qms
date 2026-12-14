@@ -136,6 +136,16 @@ class UserManagementTests(APITestCase):
             self.assertEqual(admin.post(self.users, payload, format="json").status_code, 503)
         self.assertFalse(User.objects.filter(personnel=self.person).exists())
 
+    def test_version_endpoint_requires_login_and_reports_build(self):
+        """顶栏「版本号」：登录后返回版本与环境，未登录不可读。"""
+        self.assertEqual(APIClient().get(self.auth + "version").status_code, 401)
+        admin = self.admin_client()
+        response = admin.get(self.auth + "version")
+        self.assertEqual(response.status_code, 200)
+        data = response.data["data"]
+        self.assertEqual(set(data), {"version", "environment", "django", "frontend"})
+        self.assertTrue(data["version"] and data["frontend"])
+        self.assertIn(data["environment"], {"开发", "生产"})
     def test_pre_migration_tokens_only_work_until_credentials_change(self):
         admin = self.admin_client()
         account = self.create_account(admin)

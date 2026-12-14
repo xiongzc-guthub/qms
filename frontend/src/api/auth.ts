@@ -33,6 +33,17 @@ export function login(username: string, password: string) {
   return request.post<never, LoginResult>('/auth/login', { username, password })
 }
 
+/** 系统版本信息：顶栏「版本号」显示用。 */
+export interface AppVersion {
+  version: string
+  environment: string
+  django: string
+  frontend: string
+}
+
+export const fetchAppVersion = () =>
+  request.get<never, { code: number; data: AppVersion }>('/auth/version')
+
 export function fetchMe() {
   return request.get<never, { code: number; data: { user: UserInfo; menus: MenuItem[] } }>('/auth/me')
 }

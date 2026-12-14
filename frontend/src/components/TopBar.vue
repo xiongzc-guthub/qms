@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Grid, Search } from '@element-plus/icons-vue'
-import { ElMessage } from 'element-plus'
+import { ArrowDown, Grid, InfoFilled, Lock, Search, SwitchButton, UserFilled } from '@element-plus/icons-vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { useUserStore } from '@/stores/user'
+import { fetchAppVersion, type AppVersion } from '@/api/auth'
 import { useUiStore } from '@/stores/ui'
 import { modulePath, useModuleNavigation } from '@/composables/useModuleNavigation'
 import { useLayoutPreferencesStore } from '@/stores/layoutPreferences'
@@ -82,9 +83,31 @@ function refreshPage() {
   }, 400)
 }
 
-async function handleLogout() {
+// ————— 当前登录人员菜单 —————
+const versionVisible = ref(false)
+const version = ref<AppVersion>(), versionError = ref('')
+
+async function openVersion() {
+  versionVisible.value = true
+  if (version.value || versionError.value) return
+  try {
+    version.value = (await fetchAppVersion()).data
+  } catch {
+    versionError.value = '版本信息读取失败，请稍后重试。'
+  }
+}
+
+async function handleUserCommand(command: string) {
+  if (command === 'version') { await openVersion(); return }
+  if (command === 'password') { void router.push({ name: 'change-password' }); return }
+  if (command !== 'logout') return
+  try {
+    await ElMessageBox.confirm('退出后需要重新登录，当前未保存的填写内容会丢失。', '退出登录', {
+      type: 'warning', confirmButtonText: '退出登录', cancelButtonText: '取消',
+    })
+  } catch { return }
   await store.logout()
-  router.push('/login')
+  void router.push('/login')
 }
 </script>
 
@@ -141,11 +164,38 @@ async function handleLogout() {
         <el-button link size="small" :disabled="layout.saving" @click="layout.reset()">恢复默认</el-button>
       </div>
       <span class="layout-announcement" role="status">{{ layout.error || layout.announcement }}</span>
-      <span>{{ displayName }}</span>
-      <el-tag v-for="r in store.user?.role_names || []" :key="r" size="small" type="info">{{ r }}</el-tag>
-      <el-button link type="primary" @click="handleLogout">退出</el-button>
+      <el-dropdown trigger="click" placement="bottom-end" @command="handleUserCommand">
+        <button type="button" class="qms-header__user" aria-label="当前登录人员菜单">
+          <el-icon class="qms-header__user-icon"><UserFilled /></el-icon>
+          <span class="qms-header__user-name">{{ displayName }}</span>
+          <el-icon class="qms-header__user-caret"><ArrowDown /></el-icon>
+        </button>
+        <template #dropdown>
+          <el-dropdown-menu>
+            <div class="qms-user-summary">
+              <strong>{{ displayName }}</strong>
+              <span v-if="store.user?.username && store.user.username !== displayName" class="muted">{{ store.user.username }}</span>
+              <span v-if="store.user?.dept_name" class="muted">{{ store.user.dept_name }}</span>
+              <span v-for="r in store.user?.role_names || []" :key="r" class="qms-user-summary__role">{{ r }}</span>
+            </div>
+            <el-dropdown-item command="version" divided><el-icon><InfoFilled /></el-icon>版本号</el-dropdown-item>
+            <el-dropdown-item command="password"><el-icon><Lock /></el-icon>修改密码</el-dropdown-item>
+            <el-dropdown-item command="logout" divided><el-icon><SwitchButton /></el-icon>退出登录</el-dropdown-item>
+          </el-dropdown-menu>
+        </template>
+      </el-dropdown>
     </div>
   </header>
+  <el-dialog v-model="versionVisible" title="版本号" width="min(420px, 92vw)">
+    <dl class="qms-version">
+      <dt>系统版本</dt><dd>{{ version?.version || '—' }}</dd>
+      <dt>前端版本</dt><dd>{{ version?.frontend || '—' }}</dd>
+      <dt>运行环境</dt><dd>{{ version?.environment || '—' }}</dd>
+      <dt>后端框架</dt><dd>{{ version ? `Django ${version.django}` : '—' }}</dd>
+    </dl>
+    <el-alert v-if="versionError" type="error" :title="versionError" :closable="false"/>
+    <template #footer><el-button type="primary" @click="versionVisible = false">关闭</el-button></template>
+  </el-dialog>
 </template>
 
 <style scoped>
@@ -166,4 +216,15 @@ async function handleLogout() {
   .qms-header__brand > span, .qms-header__right > span:not(.el-tag) { display: none; }
 }
 :global(.qms-top-search-popper) { min-width: min(300px, calc(100vw - 24px)); }
+.qms-header__user { display: inline-flex; align-items: center; gap: 6px; border: 0; background: none; cursor: pointer; padding: 4px 6px; border-radius: 4px; color: var(--el-text-color-regular); font-size: 13px; }
+.qms-header__user:hover { background: var(--el-fill-color-light); }
+.qms-header__user:focus-visible { outline: 2px solid var(--el-color-primary); outline-offset: 1px; }
+.qms-header__user-name { max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qms-header__user-caret { font-size: 12px; color: var(--el-text-color-secondary); }
+.qms-user-summary { display: flex; flex-direction: column; gap: 2px; padding: 6px 12px 8px; min-width: 180px; }
+.qms-user-summary .muted { color: var(--el-text-color-secondary); font-size: 12px; }
+.qms-user-summary__role { display: inline-block; margin-top: 2px; font-size: 12px; color: var(--el-color-primary); }
+.qms-version { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 8px; margin: 0; }
+.qms-version dt { color: var(--el-text-color-secondary); }
+.qms-version dd { margin: 0; overflow-wrap: anywhere; }
 </style>

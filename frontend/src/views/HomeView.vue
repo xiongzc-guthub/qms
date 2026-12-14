@@ -19,7 +19,7 @@ function go(path: string) {
   <div style="padding: 20px">
     <h2 style="margin: 0 0 6px; font-size: 18px; color: #282828">工作台</h2>
     <p style="color: #787878; font-size: 13px; margin: 0 0 20px">
-      当前为 W1 骨架版，业务页面在 W2 起逐个实现。
+      从「常用功能」进入日常作业，左侧导航按模块分组；右上角可查看版本号、修改密码与退出登录。
     </p>
 
     <div style="font-size: 13px; color: #585858; margin-bottom: 10px">常用功能</div>
