@@ -2,7 +2,6 @@ from rest_framework import serializers
 
 from apps.business_codes.serializers import BusinessCodeSerializerMixin
 
-from .mes_product import MES_INDEX_FIELDS
 from .models import Material, MaterialCategory
 
 
@@ -51,9 +50,9 @@ class MaterialListSerializer(serializers.ModelSerializer):
             "spec", "category", "category_name", "unit",
             "is_free_pass", "is_key_part", "need_serial", "aql_level",
             "status", "status_label", "default_plan_name",
-            "created_by_name", "created_at", "updated_at", *MES_INDEX_FIELDS,
+            "created_by_name", "created_at", "updated_at",
         ]
-        read_only_fields = MES_INDEX_FIELDS
+        read_only_fields = ()
 
 
 class MaterialDetailSerializer(BusinessCodeSerializerMixin, serializers.ModelSerializer):
@@ -73,17 +72,15 @@ class MaterialDetailSerializer(BusinessCodeSerializerMixin, serializers.ModelSer
             "is_free_pass", "is_key_part", "need_serial", "aql_level",
             "shelf_life_days", "default_plan",
             "status", "status_label", "effective_date", "expire_date", "remark",
-            "created_by", "created_by_name", "created_at", "updated_at", *MES_INDEX_FIELDS, "mes_definition",
+            "created_by", "created_by_name", "created_at", "updated_at",
         ]
-        read_only_fields = ["created_by", *MES_INDEX_FIELDS, "mes_definition"]
+        read_only_fields = ["created_by"]
 
     def validate_code(self, value):
         return value.strip()
 
     def validate(self, attrs):
-        """锁定 MES 物料身份，并检查有效期。"""
-        if self.instance and self.instance.mes_source_id and attrs.get("code", self.instance.code) != self.instance.code:
-            raise serializers.ValidationError({"code": "MES 来源物料的编码不可修改。"})
+        """校验有效期区间。"""
         eff = attrs.get("effective_date", getattr(self.instance, "effective_date", None))
         exp = attrs.get("expire_date", getattr(self.instance, "expire_date", None))
         if eff and exp and exp < eff:

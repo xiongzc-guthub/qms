@@ -5,7 +5,7 @@
       <div class="qms-toolbar__left">
         <el-input
           v-model="query.keyword"
-          placeholder="编码 / 名称 / 规格 / 型号 / 分类"
+          placeholder="编码 / 名称 / 规格 / 图号"
           clearable
           style="width: 210px"
           @keyup.enter="search"
@@ -21,6 +21,7 @@
         <el-button @click="resetQuery">重置</el-button>
       </div>
       <div class="qms-toolbar__right">
+        <TableColumnSettings :settings="columnSettings" />
         <el-button @click="openCategoryDialog">分类管理</el-button>
         <el-button type="primary" @click="openCreate">新增产品</el-button>
       </div>
@@ -29,19 +30,11 @@
     <div class="qms-split">
       <div class="qms-split__main">
         <el-table v-loading="loading" :data="rows" class="qms-table" border stripe height="100%">
-          <el-table-column prop="code" label="产品编码" width="140" />
-          <el-table-column prop="name" label="产品名称" min-width="200" show-overflow-tooltip />
-          <el-table-column prop="spec" label="规格" min-width="135" show-overflow-tooltip />
-          <el-table-column prop="mes_model" label="型号" min-width="110" show-overflow-tooltip />
-          <el-table-column label="分类" min-width="120" show-overflow-tooltip>
-            <template #default="{ row }">{{ productCategory(row) }}</template>
-          </el-table-column>
-          <el-table-column prop="unit" label="基础单位" width="95" align="center" />
-          <el-table-column label="状态" width="80" align="center">
+          <el-table-column v-for="column in visibleColumns" :key="column.key" :prop="column.key" :label="column.label" :min-width="column.minWidth" show-overflow-tooltip>
             <template #default="{ row }">
-              <el-tag :type="row.status === 'ENABLED' ? 'success' : 'info'" size="small">
-                {{ row.status_label }}
-              </el-tag>
+              <el-tag v-if="column.key === 'status'" :type="row.status === 'ENABLED' ? 'success' : 'info'" size="small">{{ row.status_label }}</el-tag>
+              <span v-else-if="column.key === 'category_name'">{{ productCategory(row) }}</span>
+              <span v-else>{{ row[column.key] ?? '—' }}</span>
             </template>
           </el-table-column>
           <el-table-column label="操作" width="175" fixed="right">
@@ -51,7 +44,7 @@
               <el-button link type="primary" @click="toggle(row)">
                 {{ row.status === 'ENABLED' ? '停用' : '启用' }}
               </el-button>
-              <el-button v-if="!row.mes_source_id" link type="danger" @click="remove(row)">删除</el-button>
+              <el-button link type="danger" @click="remove(row)">删除</el-button>
             </template>
           </el-table-column>
           <template #empty>
@@ -78,7 +71,7 @@
         <el-alert v-if="mesError" title="读取产品定义失败" type="error" :closable="false" show-icon />
         <el-descriptions v-else-if="mesDetail" :column="2" size="small" border>
           <el-descriptions-item v-for="(value, label) in productValues(mesDetail)" :key="label" :label="label">
-            {{ formatMesValue(value) }}
+            {{ value || '—' }}
           </el-descriptions-item>
         </el-descriptions>
       </div>
@@ -97,7 +90,7 @@
         <el-form ref="formRef" :model="form" :rules="rules" label-width="140px" label-position="right">
           <div class="qms-form-group">标识信息</div>
           <el-form-item label="产品编码" prop="code">
-            <el-input v-model="form.code" :readonly="Boolean(form.mes_source_id)" style="width: 260px" placeholder="自动生成，可修改">
+            <el-input v-model="form.code" style="width: 260px" placeholder="自动生成，可修改">
               <template #append>
                 <el-button v-if="!form.id" @click="regenCode">重新生成</el-button>
               </template>
@@ -111,10 +104,7 @@
               <el-option v-for="t in materialTypes" :key="t.value" :label="t.label" :value="t.value" />
             </el-select>
           </el-form-item>
-          <el-form-item v-if="form.mes_source_id" label="分类">
-            <span>{{ mesEditCategory || '—' }}</span>
-          </el-form-item>
-          <el-form-item v-else label="分类">
+          <el-form-item label="分类">
             <el-tree-select
               v-model="form.category"
               :data="treeData"
@@ -221,36 +211,32 @@ import {
   type Material,
   type MaterialCategory,
 } from '@/api/masterdata'
-import { MES_GROUPS, formatMesValue, type MesMaterial } from '@/api/material'
+import TableColumnSettings from '@/components/TableColumnSettings.vue'
+import { useTableColumns } from '@/composables/useTableColumns'
+import { useUserStore } from '@/stores/user'
 
+const user = useUserStore()
 const loading = ref(false)
 const saving = ref(false)
-const rows = ref<MesMaterial[]>([])
+const rows = ref<Material[]>([])
 const mesVisible = ref(false)
 const mesLoading = ref(false)
 const mesError = ref(false)
-const mesDetail = ref<MesMaterial>()
-const mesEditCategory = ref('')
+const mesDetail = ref<Material>()
 let mesDetailRequest = 0
 
-function productCategory(row: MesMaterial) {
-  return row.mes_category || row.category_name || '—'
+function productCategory(row: Material) {
+  return row.category_name || '—'
 }
 
-function productValues(detail: MesMaterial) {
-  const fields = MES_GROUPS.find(group => group.key === 'basic')!.fields
-  const basic = detail.mes_definition?.basic ?? {}
-  const result: Record<string, Parameters<typeof formatMesValue>[0]> = {
-    产品编码: detail.code, 产品名称: detail.name, 分类: productCategory(detail), 来源类型: detail.mes_source_type,
-    规格: detail.spec, 型号: detail.mes_model, 图号: detail.drawing_no, 备注: detail.remark,
+function productValues(detail: Material) {
+  return {
+    产品编码: detail.code, 产品名称: detail.name, 分类: productCategory(detail), 物料类型: detail.material_type_label,
+    规格: detail.spec, 图号: detail.drawing_no, 基础单位: detail.unit, 备注: detail.remark,
   }
-  for (const [key, label] of Object.entries(fields)) {
-    result[label] = key === 'base_unit' ? detail.unit : basic[key]
-  }
-  return result
 }
 
-async function openMesDetail(row: MesMaterial) {
+async function openMesDetail(row: Material) {
   if (!row.id) return
   const request = ++mesDetailRequest
   mesVisible.value = true
@@ -258,7 +244,7 @@ async function openMesDetail(row: MesMaterial) {
   mesError.value = false
   mesLoading.value = true
   try {
-    const detail = unwrapDetail<MesMaterial>(await getMaterial(row.id))
+    const detail = unwrapDetail<Material>(await getMaterial(row.id))
     if (request === mesDetailRequest) mesDetail.value = detail
   } catch {
     if (request === mesDetailRequest) mesError.value = true
@@ -267,6 +253,18 @@ async function openMesDetail(row: MesMaterial) {
   }
 }
 
+const columnSettings = useTableColumns({
+  accountKey: () => user.user?.id, pageKey: 'md-material',
+  columns: [
+    { key: 'code', label: '产品编码', minWidth: 140 },
+    { key: 'name', label: '产品名称', minWidth: 200 },
+    { key: 'spec', label: '规格', minWidth: 135 },
+    { key: 'category_name', label: '分类', minWidth: 120 },
+    { key: 'unit', label: '基础单位', minWidth: 95 },
+    { key: 'status', label: '状态', minWidth: 80 },
+  ],
+})
+const visibleColumns = columnSettings.visibleColumns
 const total = ref(0)
 const treeData = ref<MaterialCategory[]>([])
 const flatCategories = ref<MaterialCategory[]>([])
@@ -299,12 +297,11 @@ function openCategoryDialog() {
   resetCatForm()
 }
 
-const form = reactive<Material & { mes_source_id?: string | null }>(emptyMaterial())
+const form = reactive<Material>(emptyMaterial())
 
-function emptyMaterial(): Material & { mes_source_id?: string | null } {
+function emptyMaterial(): Material {
   return {
     id: undefined,
-    mes_source_id: null,
     code: '',
     name: '',
     material_type: 'RAW',
@@ -410,10 +407,8 @@ async function onTypeChange(val: string) {
 async function openEdit(row: Material) {
   try {
     // 详情接口返回裸实体，用 unwrapDetail 兼容有无 data 信封两种形状
-    const { mes_source_id, mes_category, mes_model, mes_source_type, mes_color, mes_size, mes_definition, ...detail } =
-      unwrapDetail<MesMaterial>(await getMaterial(row.id!))
-    mesEditCategory.value = mes_category || detail.category_name || ''
-    Object.assign(form, emptyMaterial(), detail, { mes_source_id })
+    const detail = unwrapDetail<Material>(await getMaterial(row.id!))
+    Object.assign(form, emptyMaterial(), detail)
     dialogVisible.value = true
   } catch {
     ElMessage.error('读取详情失败')
@@ -425,8 +420,7 @@ async function save() {
   saving.value = true
   try {
     const { code, name, material_type, spec, drawing_no, unit, status, remark } = form
-    const payload = { code, name, material_type, spec, drawing_no, unit, status, remark,
-      ...(form.mes_source_id ? {} : { category: form.category }) }
+    const payload = { code, name, material_type, spec, drawing_no, unit, status, remark, category: form.category }
     if (form.id) {
       await updateMaterial(form.id, payload)
       ElMessage.success('已保存')

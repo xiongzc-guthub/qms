@@ -132,6 +132,64 @@ class IncomingFlowTests(TestCase):
         self.assertEqual(method.sample_count, 1)
         self.assertEqual(method.items[0]['upper_limit'], '4.000000')
 
+    def test_sampling_requires_category_and_scopes_methods(self):
+        """取样先选检验类别：类别决定带出哪些检验方法，越权类别和空类别都要拦住。"""
+        other = InspectionCategory.objects.create(name='外观', code='EXEC-C02', work_type='INCOMING')
+        method = CheckMethod.objects.create(name='外观检', code='EXEC-METHOD3')
+        group = IqcContentGroup.objects.create(category=other, check_method=method, code='EXEC-G3')
+        IqcContent.objects.create(group=group, code='EXEC-ITEM3', item_name='外观', value_type='SELECT')
+        arrival = PurchaseArrival.objects.create(
+            po_number='QA-CATEGORY', material=self.mat, supplier_code=self.supplier.code,
+            supplier_name=self.supplier.name, received_qty=10, received_at=timezone.now(), created_by=self.admin,
+        )
+        url = f'{self.base}arrivals/{arrival.pk}/sampling/'
+        preview = self.client.get(url).data['data']
+        self.assertEqual({row['name'] for row in preview['categories']}, {'来料', '外观'})
+        self.assertIsNone(preview['category_id'])
+        self.assertEqual(len(preview['methods']), 3)
+
+        incoming = next(row for row in preview['categories'] if row['name'] == '来料')
+        scoped = self.client.get(f"{url}?category_id={incoming['id']}").data['data']
+        self.assertEqual(scoped['category_id'], incoming['id'])
+        self.assertEqual({m['name'] for m in scoped['methods']}, {'目视', '尺寸'})
+        self.assertEqual(len(scoped['methods'][0]['sections']), 1)
+
+        foreign = InspectionCategory.objects.create(name='发货', code='EXEC-C03', work_type='SHIPMENT')
+        denied = self.client.get(f"{url}?category_id={foreign.pk}")
+        self.assertEqual(denied.status_code, 400)
+        self.assertEqual(denied.data['code'], 'category_invalid')
+        self.assertEqual(self.client.get(f'{url}?category_id=abc').status_code, 400)
+
+        # 只取所选类别的方法；未选类别的检查方法不能混进来
+        payload = {'methods': [{'id': m['id'], 'sample_count': 1} for m in scoped['methods']],
+                   'fingerprint': scoped['fingerprint'], 'category_id': incoming['id']}
+        created = self.client.post(url, payload, format='json')
+        self.assertEqual(created.status_code, 201, created.data)
+        doc = IncomingInspection.objects.get(arrival=arrival)
+        self.assertEqual(set(doc.methods.values_list('method_name', flat=True)), {'目视', '尺寸'})
+
+    def test_submit_rejects_category_without_methods(self):
+        empty = InspectionCategory.objects.create(name='空类别', code='EXEC-C04', work_type='INCOMING')
+        arrival = PurchaseArrival.objects.create(
+            po_number='QA-EMPTY', material=self.mat, supplier_code=self.supplier.code,
+            supplier_name=self.supplier.name, received_qty=5, received_at=timezone.now(), created_by=self.admin,
+        )
+        url = f'{self.base}arrivals/{arrival.pk}/sampling/'
+        orphan = CheckMethod.objects.create(name='孤立方法', code='EXEC-METHOD9')
+        bare = IqcContentGroup.objects.create(category=empty, check_method=orphan, code='EXEC-G9')
+        self.assertEqual(bare.planned_items if hasattr(bare, 'planned_items') else IqcContent.objects.filter(group=bare).count(), 0)
+        preview = self.client.get(f'{url}?category_id={empty.pk}')
+        self.assertEqual(preview.status_code, 200, preview.data)
+        methods = preview.data['data']['methods']
+        # 有类别、有方法但没有启用点检项目：提示缺少点检项目，提交必须被拦下
+        self.assertEqual([m['name'] for m in methods], ['孤立方法'])
+        self.assertTrue(all(section['item_names'] == [] for m in methods for section in m['sections']))
+        payload = {'methods': [{'id': 1, 'sample_count': 1}], 'category_id': empty.pk}
+        response = self.client.post(url, payload, format='json')
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('检查方法已变化', str(response.data))
+        self.assertFalse(IncomingInspection.objects.filter(arrival=arrival).exists())
+
     def test_invalid_numeric_definition_blocks_sampling_without_consuming_arrival(self):
         point = self.points[0]
         IqcContentGroup.objects.exclude(pk=point.group_id).update(is_required=False)

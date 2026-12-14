@@ -85,7 +85,7 @@
         <el-alert v-if="editorError" :title="editorError" type="error" show-icon :closable="false" class="editor-alert" />
         <el-form :model="form" label-width="112px" :disabled="saving" @submit.prevent="save">
           <el-form-item :label="config.codeLabel" prop="code" :error="fieldErrors.code">
-            <el-input :model-value="form.code" :maxlength="64" :readonly="!personnel && supplierCodeLocked" @update:model-value="setCode" />
+            <el-input :model-value="form.code" :maxlength="64" @update:model-value="setCode" />
             <div v-if="!fieldErrors.code && (personnel || codeState === 'loading' || codeState === 'failed')"
               class="field-note" role="status">{{ codeHint }}</div>
           </el-form-item>
@@ -370,7 +370,6 @@ const form = reactive(newForm())
 const baseline = reactive(newForm())
 const editorVisible = ref(false)
 const editingId = ref<number | null>(null)
-const supplierCodeLocked = ref(false)
 const editingDeptName = ref('')
 const editorError = ref('')
 const fieldErrors = reactive<Record<string, string>>({})
@@ -407,7 +406,6 @@ function openEditor(row?: DirectoryRow) {
   const current = endpoint.value
   const seq = ++editorSeq
   editingId.value = row?.id ?? null
-  supplierCodeLocked.value = !personnel.value && Boolean(text(row?.mes_source_id))
   editingDeptName.value = ''
   codeTouched.value = false
   codeState.value = 'idle'

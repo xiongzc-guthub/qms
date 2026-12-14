@@ -1,10 +1,11 @@
-"""MES 产品定义缓存。来源质量标志只存档，不驱动 QMS 检验。"""
+"""仅为已发布的 masterdata 0003 迁移保留旧的 MES 产品定义校验规则。"""
 import math
 
 from django.core.exceptions import ValidationError
 from django.db import models
 
 
+# 仅为已发布的 masterdata 0003 迁移保留旧验证规则。
 MES_DEFINITION_SCHEMA = {
     "basic": {
         "status": "来源状态", "is_inventory": "存货", "is_sales": "销售", "is_production": "生产",
@@ -40,9 +41,6 @@ MES_DEFINITION_SCHEMA = {
     },
 }
 
-MES_INDEX_FIELDS = ("mes_source_id", "mes_category", "mes_model", "mes_source_type", "mes_color", "mes_size")
-
-
 def validate_mes_definition(value):
     if not isinstance(value, dict):
         raise ValidationError("MES 产品定义必须按分组提供。")
@@ -60,32 +58,3 @@ def validate_mes_definition(value):
                 raise ValidationError("MES 产品定义中的%(field)s必须为文本、数字、布尔值或空值。", params={"field": label})
             if isinstance(item, str) and (len(item) > 1024 or "\x00" in item):
                 raise ValidationError("MES 产品定义中的%(field)s过长或含非法字符。", params={"field": label})
-
-
-class MesProductDefinition(models.Model):
-    mes_source_id = models.CharField(
-        "MES 产品标识", max_length=128, unique=True, null=True, blank=True, default=None,
-        db_comment="MES 产品稳定唯一标识，空表示无来源映射，不作为 QMS 物料主键",
-    )
-    mes_category = models.CharField(
-        "MES 产品分类", max_length=255, blank=True, default="", db_comment="MES 来源产品分类，不等同于 QMS 分类树",
-    )
-    mes_model = models.CharField(
-        "MES 型号", max_length=255, blank=True, default="", db_comment="MES 来源产品型号，与规格分别记录",
-    )
-    mes_source_type = models.CharField(
-        "MES 来源类型", max_length=255, blank=True, default="", db_comment="MES 来源类型文本，不等同于 QMS 物料类型",
-    )
-    mes_color = models.CharField(
-        "MES 颜色", max_length=255, blank=True, default="", db_comment="MES 来源颜色",
-    )
-    mes_size = models.CharField(
-        "MES 尺寸", max_length=255, blank=True, default="", db_comment="MES 来源尺寸文本",
-    )
-    mes_definition = models.JSONField(
-        "MES 分组定义", default=dict, blank=True, validators=[validate_mes_definition],
-        db_comment="白名单字段分组的 MES 产品定义快照；不含财务价格，不作为 QMS 检验规则",
-    )
-
-    class Meta:
-        abstract = True

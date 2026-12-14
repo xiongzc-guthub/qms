@@ -193,6 +193,42 @@ class UserRoleDisabled(models.Model):
         constraints = [models.UniqueConstraint(fields=["user", "role"], name="uq_core_user_disabled_role")]
 
 
+class TableColumnPreference(models.Model):
+    """账号级表格列设置（原名称/显示名称/是否显示）；不参与菜单和业务权限判定。"""
+
+    MAX_COLUMNS = 200
+
+    id = models.BigAutoField("主键", primary_key=True, db_comment="系统生成的表格列设置主键")
+    owner = models.ForeignKey(
+        User, on_delete=models.CASCADE, related_name="table_column_preferences",
+        verbose_name="登录账号", db_comment="列设置归属的登录账号编号；账号删除时一并清除",
+    )
+    page_key = models.CharField(
+        "页面标识", max_length=64,
+        help_text="前端页面的稳定标识，由字母、数字和短横线组成，如 qc-plan",
+        db_comment="前端页面的稳定标识，同一账号在同一页面只保存一份列设置",
+    )
+    columns = models.JSONField(
+        "列设置", default=list, blank=True,
+        help_text="按显示顺序保存的列定义列表，每项含 key、label、visible，最多 200 项",
+        db_comment="按显示顺序保存的列定义，每项含列标识 key、显示名称 label 和是否显示 visible",
+    )
+    created_at = models.DateTimeField("创建时间", auto_now_add=True, db_comment="首次保存该页面列设置的时间")
+    updated_at = models.DateTimeField("更新时间", auto_now=True, db_comment="最后一次保存该页面列设置的时间")
+
+    class Meta:
+        verbose_name = "个人表格列设置"
+        verbose_name_plural = verbose_name
+        ordering = ["page_key"]
+        db_table_comment = "按登录账号和页面保存的表格列设置（原名称、显示名称、是否显示），不参与业务授权"
+        constraints = [
+            models.UniqueConstraint(fields=["owner", "page_key"], name="uq_core_table_column_owner_page"),
+        ]
+
+    def __str__(self):
+        return f"{self.owner_id}:{self.page_key}"
+
+
 class UserLayoutPreference(models.Model):
     """账号级显示顺序；不参与菜单和业务权限判定。"""
 

@@ -7,6 +7,7 @@ from django.db.models import Prefetch, Q
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
+from apps.qc_config.models import InspectionCategory
 from apps.qc_iqc.models import IqcContent, IqcContentGroup, IqcSamplingRatio
 
 from .models import IncomingInspection, InspectionAudit, InspectionMethod, InspectionSample, PurchaseArrival
@@ -19,12 +20,27 @@ def failure(message):
     raise ValidationError({'detail': message})
 
 
-def sampling_plan(arrival):
+def available_categories(arrival):
+    """该到货可用作取样依据的检验类别，来源为检验类别定义（仅本作业归属且已启用）。"""
+    category_ids = IqcContentGroup.objects.filter(
+        Q(material=arrival.material) | Q(material__isnull=True),
+        is_active=True, category__is_active=True, check_method__is_active=True,
+        category__work_type__in=('', 'INCOMING'),
+    ).values_list('category_id', flat=True)
+    return list(InspectionCategory.objects.filter(pk__in=set(category_ids), is_active=True)
+                .order_by('name', 'id').values('id', 'code', 'name'))
+
+
+def sampling_plan(arrival, category_id=None):
+    """按检验类别组出取样方法；未指定类别时汇总全部可用类别（兼容旧调用）。"""
     groups = IqcContentGroup.objects.filter(
         Q(material=arrival.material) | Q(material__isnull=True),
         is_active=True, category__is_active=True, check_method__is_active=True,
         category__work_type__in=('', 'INCOMING'),
-    ).select_related('category', 'check_method').prefetch_related(Prefetch(
+    )
+    if category_id is not None:
+        groups = groups.filter(category_id=category_id)
+    groups = groups.select_related('category', 'check_method').prefetch_related(Prefetch(
         'contents', queryset=IqcContent.objects.filter(is_active=True).order_by('id'), to_attr='planned_items',
     )).order_by('check_method__name', 'category__name', 'material_id', 'id')
     preferred = {}
@@ -64,15 +80,19 @@ def sampling_fingerprint(plan):
 
 
 @transaction.atomic
-def take_samples(arrival_id, counts, actor, *, fingerprint=None):
+def take_samples(arrival_id, counts, actor, *, fingerprint=None, category_id=None):
     arrival = PurchaseArrival.objects.select_for_update().get(pk=arrival_id)
     if IncomingInspection.objects.filter(arrival=arrival).exists():
         failure('该到货已取样，请打开对应质检单。')
-    plan = sampling_plan(arrival)
+    if category_id is not None:
+        allowed = {row['id'] for row in available_categories(arrival)}
+        if category_id not in allowed:
+            failure('所选检验类别不适用于该到货，请刷新后重新选择。')
+    plan = sampling_plan(arrival, category_id)
     if fingerprint is not None and fingerprint != sampling_fingerprint(plan):
         failure('取样配置已变化，请刷新取样配置并重新确认。')
     if not plan:
-        failure('未找到启用的来料检验配置，请先维护物料或通用检查配置。')
+        failure('所选检验类别没有可用的检验方法，请先维护该物料的检验内容与检查方法。')
     if len({row['id'] for row in counts}) != len(counts):
         failure('检查方法不能重复提交。')
     submitted = {row['id']: row['sample_count'] for row in counts}

@@ -17,6 +17,9 @@
     </div>
 
     <div class="qms-page__body">
+      <div class="qms-toolbar">
+        <div class="qms-toolbar__right"><TableColumnSettings :settings="columnSettings" /></div>
+      </div>
       <el-table
         v-loading="loading"
         :data="rows"
@@ -27,12 +30,12 @@
         height="100%"
       >
         <el-table-column
-          v-for="column in columns"
+          v-for="column in visibleColumns"
           :key="column.key"
           :prop="column.key"
           :label="column.label"
           :min-width="column.minWidth"
-          :formatter="(row: ExecutionSamplingSource) => column.value(row) || '—'"
+          :formatter="(row: ExecutionSamplingSource) => cellText(row, column)"
           show-overflow-tooltip
         />
         <el-table-column label="操作" width="92" fixed="right">
@@ -181,8 +184,12 @@ import {
   type ExecutionSamplingSource, type ManualRegistrationSource, type ProcessSamplingSource, type ProcessScope, type ProcessStandardPreview,
   type TransferRegistrationInput,
 } from '@/api/processExecution'
+import TableColumnSettings from '@/components/TableColumnSettings.vue'
+import { useTableColumns } from '@/composables/useTableColumns'
+import { useUserStore } from '@/stores/user'
 
 // 路由切换时重新挂载页面，以清除取样、筛选和分页状态。
+const user = useUserStore()
 const workType = processWorkTypeFromMeta(useRoute().meta.workType)
 const manualRegistration = isManualRegistrationWorkType(workType)
 const documentLabel = manualRegistration ? manualDocumentLabel(workType) : '单据号'
@@ -250,6 +257,16 @@ const columns = manualRegistration ? [
   mesColumn('source_created_at', '来源创建时间', 190),
 ]
 
+const columnSettings = useTableColumns({
+  accountKey: () => user.user?.id, pageKey: 'qc-process-sampling',
+  columns: columns as ConfiguredColumn[],
+})
+const visibleColumns = columnSettings.visibleColumns
+type ConfiguredColumn = { key: string; label: string; minWidth: number; value?: (row: ExecutionSamplingSource) => unknown }
+function cellText(row: ExecutionSamplingSource, column: ConfiguredColumn): string {
+  const value = column.value ? column.value(row) : undefined
+  return value === null || value === undefined || value === '' ? '—' : String(value)
+}
 const keyword = ref('')
 const appliedSearch = ref('')
 const rows = ref<ExecutionSamplingSource[]>([])

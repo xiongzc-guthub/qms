@@ -19,8 +19,9 @@ class SalesReturnMigrationTests(TransactionTestCase):
     def test_forward_migration_preserves_transfer_and_adds_independent_sales_return(self):
         self.addCleanup(self.restore_migrations)
         executor = MigrationExecutor(connection)
-        executor.migrate([('qc_config', '0003_processscraprule_code'), self.previous])
-        old = executor.loader.project_state([self.previous]).apps
+        executor.migrate([('masterdata', '0003_mes_definitions'),
+                               ('qc_config', '0003_processscraprule_code'), self.previous])
+        old = executor.loader.project_state([self.previous, ('masterdata', '0003_mes_definitions')]).apps
         actor = User.objects.create_user(username='sales-return-migration')
         material = old.get_model('masterdata', 'Material').objects.create(code='RET-MIG-P', name='现有产品')
         category = old.get_model('qc_config', 'InspectionCategory').objects.create(code='RET-MIG-MV', name='现有移库类别')

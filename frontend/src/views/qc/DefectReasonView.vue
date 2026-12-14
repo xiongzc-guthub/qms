@@ -33,6 +33,7 @@
         <el-button @click="resetQuery">重置</el-button>
       </div>
       <div class="qms-toolbar__right">
+        <TableColumnSettings :settings="columnSettings" />
         <el-button @click="openCategoryDialog">分类管理</el-button>
         <el-button type="primary" @click="openCreate">新增缺陷原因</el-button>
       </div>
@@ -73,32 +74,12 @@
           stripe
           height="100%"
         >
-          <el-table-column prop="code" label="缺陷编码" width="110" />
-          <el-table-column prop="name" label="缺陷名称" min-width="150" show-overflow-tooltip />
-          <el-table-column prop="category_name" label="分类" min-width="160" show-overflow-tooltip>
+          <el-table-column v-for="column in visibleColumns" :key="column.key" :prop="column.key" :label="column.label" :min-width="column.minWidth" show-overflow-tooltip>
             <template #default="{ row }">
-              <span v-if="row.category_name">{{ row.category_name }}</span>
-              <span v-else style="color: #c0c4cc">未归类</span>
-            </template>
-          </el-table-column>
-          <el-table-column label="严重程度" width="100" align="center">
-            <template #default="{ row }">
-              <el-tag :type="SEVERITY_TAG_TYPE[row.severity] || 'info'" size="small">
-                {{ row.severity_label || row.severity }}
-              </el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column label="责任部门" width="110">
-            <template #default="{ row }">
-              <span v-if="row.responsible_dept">{{ row.responsible_dept }}</span>
-              <span v-else style="color: #c0c4cc">--</span>
-            </template>
-          </el-table-column>
-          <el-table-column label="状态" width="80" align="center">
-            <template #default="{ row }">
-              <el-tag :type="row.is_active ? 'success' : 'info'" size="small">
-                {{ row.is_active ? '启用' : '停用' }}
-              </el-tag>
+              <el-tag v-if="column.key === 'severity'" :type="SEVERITY_TAG_TYPE[row.severity] || 'info'" size="small">{{ row.severity_label || row.severity }}</el-tag>
+              <el-tag v-else-if="column.key === 'is_active'" :type="row.is_active ? 'success' : 'info'" size="small">{{ row.is_active ? '启用' : '停用' }}</el-tag>
+              <span v-else-if="column.key === 'category_name'">{{ row.category_name || '未归类' }}</span>
+              <span v-else>{{ row[column.key] || '—' }}</span>
             </template>
           </el-table-column>
           <el-table-column label="操作" width="190" fixed="right">
@@ -322,7 +303,11 @@ import {
   type DefectCategory,
   type DefectReason,
 } from '@/api/qcDefect'
+import TableColumnSettings from '@/components/TableColumnSettings.vue'
+import { useTableColumns } from '@/composables/useTableColumns'
+import { useUserStore } from '@/stores/user'
 
+const user = useUserStore()
 const loading = ref(false)
 const saving = ref(false)
 const rows = ref<DefectReason[]>([])
@@ -331,6 +316,18 @@ const treeData = ref<DefectCategory[]>([])
 /** 含停用分类的完整树，供编辑弹窗与分类管理弹窗选择上级用 */
 const treeDataAll = ref<DefectCategory[]>([])
 const flatCategories = ref<DefectCategory[]>([])
+const columnSettings = useTableColumns({
+  accountKey: () => user.user?.id, pageKey: 'qc-defect-reason',
+  columns: [
+    { key: 'code', label: '缺陷编码', minWidth: 110 },
+    { key: 'name', label: '缺陷名称', minWidth: 150 },
+    { key: 'category_name', label: '分类', minWidth: 160 },
+    { key: 'severity', label: '严重程度', minWidth: 100 },
+    { key: 'responsible_dept', label: '责任部门', minWidth: 110 },
+    { key: 'is_active', label: '状态', minWidth: 80 },
+  ],
+})
+const visibleColumns = columnSettings.visibleColumns
 const severityOptions = ref(SEVERITY_OPTIONS)
 const deptOptions = ref<string[]>([])
 const catSuggestions = ref<string[]>([])

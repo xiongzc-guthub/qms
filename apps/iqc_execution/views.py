@@ -14,11 +14,17 @@ from apps.masterdata.models import Supplier
 from .attachment_validation import BoundedAttachmentUpload
 from .attachments import point_attachments, remove_attachment, upload_attachment
 from .models import IncomingInspection, InspectionAttachment, PurchaseArrival
-from .services import complete_inspection, failure, record_sample, sampling_fingerprint, sampling_plan, take_samples
+from .services import (available_categories, complete_inspection, failure, record_sample,
+                       sampling_fingerprint, sampling_plan, take_samples)
 
 
 def wrapped(data, http=200):
     return Response({'code': 0, 'data': data}, status=http)
+
+
+def wrapped_error(code, detail, http):
+    """与项目其他接口一致的错误结构，供取样类别参数校验使用。"""
+    return Response({'code': code, 'detail': detail}, status=http)
 
 
 class ArrivalSerializer(serializers.ModelSerializer):
@@ -70,6 +76,8 @@ class MethodCount(serializers.Serializer):
 class SamplingInput(serializers.Serializer):
     methods = MethodCount(many=True, allow_empty=False, max_length=100)
     fingerprint = serializers.RegexField(r'\A[0-9a-f]{64}\Z', required=False)
+    # 取样前选定的检验类别，决定带出哪些检验方法；不传时按全部可用类别（兼容历史调用）。
+    category_id = serializers.IntegerField(min_value=1, required=False, allow_null=True)
 
 
 class PointResult(serializers.Serializer):
@@ -183,13 +191,25 @@ class Arrivals(viewsets.ModelViewSet):
     def sampling(self, request, pk=None):
         arrival = self.get_object()
         if request.method == 'GET':
-            plan = sampling_plan(arrival)
+            raw = request.query_params.get('category_id')
+            try:
+                category_id = int(raw) if raw not in (None, '') else None
+                if category_id is not None and category_id < 1:
+                    raise ValueError
+            except ValueError:
+                return wrapped_error('category_invalid', '检验类别参数无效。', status.HTTP_400_BAD_REQUEST)
+            categories = available_categories(arrival)
+            if category_id is not None and category_id not in {row['id'] for row in categories}:
+                return wrapped_error('category_invalid', '所选检验类别不适用于该到货。', status.HTTP_400_BAD_REQUEST)
+            plan = sampling_plan(arrival, category_id)
             methods = [{k: v for k, v in m.items() if k != 'items'} for m in plan]
-            return wrapped({'methods': methods, 'received_qty': arrival.received_qty, 'fingerprint': sampling_fingerprint(plan)})
+            return wrapped({'categories': categories, 'category_id': category_id, 'methods': methods,
+                            'received_qty': arrival.received_qty, 'fingerprint': sampling_fingerprint(plan)})
         serializer = SamplingInput(data=request.data)
         serializer.is_valid(raise_exception=True)
         doc = take_samples(arrival.pk, serializer.validated_data['methods'], request.user,
-                           fingerprint=serializer.validated_data.get('fingerprint'))
+                           fingerprint=serializer.validated_data.get('fingerprint'),
+                           category_id=serializer.validated_data.get('category_id'))
         return wrapped({'id': doc.pk, 'number': doc.number}, status.HTTP_201_CREATED)
 
 

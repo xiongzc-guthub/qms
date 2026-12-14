@@ -20,8 +20,9 @@ class ProductionReturnMigrationTests(TransactionTestCase):
         self.addCleanup(self.restore_migrations)
         executor = MigrationExecutor(connection)
         # Roll back the dependent category-ownership schema before using historical category models.
-        executor.migrate([('qc_config', '0003_processscraprule_code'), self.previous])
-        old = executor.loader.project_state([self.previous]).apps
+        executor.migrate([('masterdata', '0003_mes_definitions'),
+                               ('qc_config', '0003_processscraprule_code'), self.previous])
+        old = executor.loader.project_state([self.previous, ('masterdata', '0003_mes_definitions')]).apps
         actor = User.objects.create_user(username='production-return-migration')
         material = old.get_model('masterdata', 'Material').objects.create(code='PR-MIG-P', name='现有产品')
         category = old.get_model('qc_config', 'InspectionCategory').objects.create(code='PR-MIG-SALE', name='现有销售退货类别')

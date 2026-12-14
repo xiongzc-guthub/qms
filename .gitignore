@@ -21,3 +21,8 @@ schema-check.yml
 /.tmp_qms_ui/
 *.dump
 
+# 本机一次性运维脚本与 pip 解包残留
+/scripts/
+pip-metadata-*/
+pip-unpack-*/
+

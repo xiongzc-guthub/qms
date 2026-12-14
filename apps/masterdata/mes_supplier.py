@@ -25,10 +25,5 @@ class MesSupplierFields(models.Model):
         "报价标志", blank=True, null=True,
         db_comment="供应商是否启用报价；空值表示未维护，不等同于否",
     )
-    mes_source_id = models.CharField(
-        "MES 来源标识", max_length=128, blank=True, null=True, unique=True, default=None,
-        db_comment="导入使用的 MES 供应商来源标识；本地新增时为空",
-    )
-
     class Meta:
         abstract = True

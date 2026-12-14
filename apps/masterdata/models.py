@@ -13,7 +13,6 @@ from django.core.validators import MaxValueValidator, MinValueValidator, RegexVa
 from django.db import models
 from simple_history.models import HistoricalRecords
 
-from .mes_product import MesProductDefinition
 from .mes_supplier import MesSupplierFields
 
 from .constants import (
@@ -77,7 +76,7 @@ class MaterialCategory(models.Model):
         super().save(*args, **kwargs)
 
 
-class Material(MesProductDefinition):
+class Material(models.Model):
     """物料主数据。覆盖原料、半成品、成品、辅料、包材。"""
 
     # ---- 标识信息 ----

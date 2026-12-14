@@ -3,6 +3,7 @@ from rest_framework.routers import DefaultRouter
 from rest_framework_simplejwt.views import TokenRefreshView
 
 from .authentication import QmsTokenRefreshSerializer
+from .column_preferences import ColumnPreferenceView
 from .layout_preferences import LayoutPreferenceView
 from .user_management import ChangePasswordView, UserManagementViewSet
 from .views import LoginView, LogoutView, MeView, MenuViewSet, RoleViewSet
@@ -19,5 +20,6 @@ urlpatterns = [
     path("auth/me", MeView.as_view(), name="me"),
     path("auth/logout", LogoutView.as_view(), name="logout"),
     path("auth/layout/", LayoutPreferenceView.as_view(), name="auth-layout"),
+    path("prefs/columns/", ColumnPreferenceView.as_view(), name="prefs-columns"),
     path("", include(router.urls)),
 ]

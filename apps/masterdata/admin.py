@@ -19,13 +19,13 @@ class MaterialAdmin(admin.ModelAdmin):
     list_filter = ("material_type", "status", "is_free_pass", "is_key_part")
     search_fields = ("code", "name", "spec", "drawing_no")
     autocomplete_fields = ("category",)
-    readonly_fields = ("mes_source_id", "mes_category", "mes_model", "mes_source_type", "mes_color", "mes_size", "mes_definition")
+    readonly_fields = ()
 
     def get_readonly_fields(self, request, obj=None):
-        return self.readonly_fields + (("code",) if obj and obj.mes_source_id else ())
+        return self.readonly_fields
 
     def has_delete_permission(self, request, obj=None):
-        return not (obj and obj.mes_source_id) and super().has_delete_permission(request, obj)
+        return super().has_delete_permission(request, obj)
 
     def get_actions(self, request):
         actions = super().get_actions(request)

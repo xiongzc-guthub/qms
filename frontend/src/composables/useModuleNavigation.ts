@@ -57,8 +57,45 @@ export function modulePath(code: string) {
   return `/modules/${encodeURIComponent(code)}`
 }
 
-export function navigationBlocks(group: NavigationGroup): NavigationBlock[] {
+// 系统管理按业务再分组：用户管理（用户/角色/菜单）与接口管理（接口配置/调试/监控）。
+const SYSTEM_BLOCKS: { code: string; name: string; paths?: string[]; codes?: string[] }[] = [
+  { code: 'sys_users', name: '用户管理', codes: ['sys.1', 'sys.2', 'sys.3'] },
+  { code: 'sys_integration', name: '接口管理', codes: ['sys.integration.config', 'sys.integration.debug', 'sys.integration.monitor'] },
+]
+// 接口管理三个入口共用 /sys/integration 前缀，卡片名按路径顺序匹配。
+const SYSTEM_PATH_LABELS: [string, string][] = [
+  ['/sys/integration/debug', '接口调试'],
+  ['/sys/integration/monitor', '接口监控'],
+  ['/sys/integration', '接口配置'],
+]
+
+export function navigationBlocks(group: NavigationGroup, allMenus: MenuItem[] = []): NavigationBlock[] {
+  const menus = allMenus.length ? allMenus : group.children
+  const tops = menus.filter((menu) => !menu.parent)
+  const byOrder = (a: MenuItem, b: MenuItem) => a.sort - b.sort || a.id - b.id
+  if (group.code === 'sys') {
+    // 服务端把接口管理作为二级菜单返回，其子菜单不在 group.children 里，需要按父子关系收拢。
+    const integrationParent = menus.find((menu) => menu.code === 'sys.integration')
+    const descendants = integrationParent
+      ? menus.filter((menu) => menu.parent === integrationParent.id && menu.path).sort(byOrder)
+      : []
+    const blocks = SYSTEM_BLOCKS.map(({ code, name, codes }) => ({
+      code, name,
+      children: code === 'sys_integration' && descendants.length ? descendants
+        : group.children.filter((child) => codes?.includes(child.code ?? '')),
+    })).filter((block) => block.children.length)
+    // 接口管理父级菜单本身就是「接口配置」入口，不应重复出现在其他分组。
+    const covered = new Set(blocks.flatMap((block) => block.children.map((child) => child.id)))
+    const rest = group.children.filter((child) => !covered.has(child.id) && child.id !== integrationParent?.id)
+    if (rest.length) blocks.push({ code: 'sys_other', name: '其他系统功能', children: rest })
+    return blocks
+  }
   return group.blocks ?? [{ code: group.code, name: group.name, children: group.children }]
+}
+
+/** 卡片显示名：同一个菜单编码在系统管理里允许用更贴合业务的叫法。 */
+export function cardLabel(path: string, fallback: string) {
+  return SYSTEM_PATH_LABELS.find(([prefix]) => path === prefix || path.startsWith(`${prefix}/`))?.[1] ?? fallback
 }
 
 export function layoutBlockKey(groupCode: string, blockCode: string) {

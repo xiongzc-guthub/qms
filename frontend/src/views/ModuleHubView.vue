@@ -2,16 +2,18 @@
 import { computed, ref, watch } from 'vue'
 import { ArrowLeft, ArrowRight, Grid, Rank } from '@element-plus/icons-vue'
 import { useRoute } from 'vue-router'
-import { layoutBlockKey, navigationBlocks, useModuleNavigation } from '@/composables/useModuleNavigation'
+import { cardLabel, layoutBlockKey, navigationBlocks, useModuleNavigation } from '@/composables/useModuleNavigation'
 import type { NavigationBlock } from '@/composables/useModuleNavigation'
 import { moveInOrder, useLayoutPreferencesStore } from '@/stores/layoutPreferences'
+import { useUserStore } from '@/stores/user'
 
 const route = useRoute()
 const { groups } = useModuleNavigation()
+const store = useUserStore()
 
 const currentGroup = computed(() => groups.value.find((group) => group.code === route.params.moduleCode))
 const layout = useLayoutPreferencesStore()
-const blocks = computed(() => currentGroup.value ? navigationBlocks(currentGroup.value) : [])
+const blocks = computed(() => currentGroup.value ? navigationBlocks(currentGroup.value, store.menus) : [])
 const dragging = ref<{ group: string; block: string; path: string }>()
 const dropTarget = ref('')
 const cardMime = 'application/x-qms-card'
@@ -67,20 +69,20 @@ watch([() => route.params.moduleCode, () => layout.editing], finishDrag)
         <li v-for="(item, index) in block.children" :key="item.id" class="module-hub__item"
           :class="{ 'is-dragging': dragging?.path === item.path, 'is-drop-target': dropTarget === item.path }"
           @dragover="allowDrop($event, block, item.path)" @drop="dropCard($event, block, item.path)">
-          <div v-if="layout.editing" class="module-hub__card module-hub__card--edit" :title="item.name" :draggable="!layout.saving"
+          <div v-if="layout.editing" class="module-hub__card module-hub__card--edit" :title="cardLabel(item.path, item.name)" :draggable="!layout.saving"
             @dragstart="startDrag($event, block, item.path)" @dragend="finishDrag">
             <Rank aria-hidden="true" class="module-hub__icon" />
-            <span class="module-hub__label">{{ item.name }}</span>
+            <span class="module-hub__label">{{ cardLabel(item.path, item.name) }}</span>
             <div class="module-hub__moves">
               <button type="button" :disabled="layout.saving" :aria-disabled="index === 0 || undefined" :title="`前移${item.name}`"
-                :aria-label="`前移${item.name}`" @click="nudgeCard(block, index, -1)"><ArrowLeft /></button>
+                :aria-label="`前移${cardLabel(item.path, item.name)}`" @click="nudgeCard(block, index, -1)"><ArrowLeft /></button>
               <button type="button" :disabled="layout.saving" :aria-disabled="index === block.children.length - 1 || undefined" :title="`后移${item.name}`"
-                :aria-label="`后移${item.name}`" @click="nudgeCard(block, index, 1)"><ArrowRight /></button>
+                :aria-label="`后移${cardLabel(item.path, item.name)}`" @click="nudgeCard(block, index, 1)"><ArrowRight /></button>
             </div>
           </div>
-          <router-link v-else :to="item.path" :title="item.name" class="module-hub__card">
+          <router-link v-else :to="item.path" :title="cardLabel(item.path, item.name)" class="module-hub__card">
             <Grid aria-hidden="true" class="module-hub__icon" />
-            <span class="module-hub__label">{{ item.name }}</span>
+            <span class="module-hub__label">{{ cardLabel(item.path, item.name) }}</span>
           </router-link>
         </li>
       </ul>

@@ -8,27 +8,16 @@
         <el-button @click="resetQuery">重置</el-button>
       </div>
       <div class="qms-toolbar__right">
+        <TableColumnSettings :settings="columnSettings" />
         <el-button type="primary" @click="openRegistration">新增登记</el-button>
       </div>
     </div>
 
     <div class="qms-page__body">
       <el-table v-loading="loading" :data="rows" row-key="id" class="qms-table" border stripe height="100%">
-        <el-table-column prop="document_no" :label="documentLabel" min-width="150" show-overflow-tooltip />
-        <el-table-column v-if="isSalesReturn" prop="sales_order_no" :label="salesOrderNoLabel" min-width="150" show-overflow-tooltip />
-        <el-table-column v-if="isProductionReturn" prop="shop_task_no" :label="shopTaskNoLabel" min-width="150" show-overflow-tooltip />
-        <el-table-column prop="line_no" label="行号" min-width="82" show-overflow-tooltip />
-        <el-table-column prop="lot_no" label="批号" min-width="138" show-overflow-tooltip />
-        <template v-if="isTransfer">
-          <el-table-column prop="from_warehouse" label="移出库房" min-width="130" show-overflow-tooltip />
-          <el-table-column prop="to_warehouse" label="移入库房" min-width="130" show-overflow-tooltip />
-        </template>
-        <el-table-column prop="product_code" label="产品编码" min-width="138" show-overflow-tooltip />
-        <el-table-column prop="product_name" label="产品名称" min-width="150" show-overflow-tooltip />
-        <el-table-column prop="product_spec" label="产品规格" min-width="140" show-overflow-tooltip />
-        <el-table-column prop="submitted_quantity" label="送检量" min-width="110" />
-        <el-table-column prop="unit" label="单位" min-width="78" show-overflow-tooltip />
-        <el-table-column prop="registered_at" label="登记时间" min-width="175" :formatter="formatRegisteredAt" />
+        <el-table-column v-for="column in visibleColumns" :key="column.key" :prop="column.key" :label="column.label" :min-width="column.minWidth" show-overflow-tooltip>
+          <template #default="{ row }">{{ cellText(row, column.key) }}</template>
+        </el-table-column>
         <template #empty>
           <div v-if="listError" role="alert">{{ listError }} <el-button link type="primary" @click="load">重试</el-button></div>
           <span v-else-if="!loading">{{ appliedSearch ? '没有匹配的' : '暂无' }}{{ registrationLabel }}</span>
@@ -141,7 +130,11 @@ import {
   type ManualRegistrationMaterial, type ManualRegistrationSource, type ProductionReturnRegistrationInput,
   type SalesReturnRegistrationInput, type TransferRegistrationInput,
 } from '@/api/processExecution'
+import TableColumnSettings from '@/components/TableColumnSettings.vue'
+import { useTableColumns } from '@/composables/useTableColumns'
+import { useUserStore } from '@/stores/user'
 
+const user = useUserStore()
 const routeWorkType = processWorkTypeFromMeta(useRoute().meta.workType)
 const workType = isManualRegistrationWorkType(routeWorkType) ? routeWorkType : 'finished-receipt'
 const isTransfer = workType === 'transfer'
@@ -152,6 +145,32 @@ const registrationLabel = {
   'sales-return': '销售退货送检登记', 'production-return': '生产退料送检登记',
 }[workType]
 const documentLabel = manualDocumentLabel(workType)
+const columnSettings = useTableColumns({
+  accountKey: () => user.user?.id, pageKey: 'qc-finished-receipt-registration',
+  columns: [
+    { key: 'document_no', label: documentLabel, minWidth: 150 },
+    ...(isSalesReturn ? [{ key: 'sales_order_no', label: salesOrderNoLabel, minWidth: 150 }] : []),
+    ...(isProductionReturn ? [{ key: 'shop_task_no', label: shopTaskNoLabel, minWidth: 150 }] : []),
+    { key: 'line_no', label: '行号', minWidth: 82 },
+    { key: 'lot_no', label: '批号', minWidth: 138 },
+    ...(isTransfer ? [
+      { key: 'from_warehouse', label: '移出库房', minWidth: 130 },
+      { key: 'to_warehouse', label: '移入库房', minWidth: 130 },
+    ] : []),
+    { key: 'product_code', label: '产品编码', minWidth: 138 },
+    { key: 'product_name', label: '产品名称', minWidth: 150 },
+    { key: 'product_spec', label: '产品规格', minWidth: 140 },
+    { key: 'submitted_quantity', label: '送检量', minWidth: 110 },
+    { key: 'unit', label: '单位', minWidth: 78 },
+    { key: 'registered_at', label: '登记时间', minWidth: 175 },
+  ],
+})
+const visibleColumns = columnSettings.visibleColumns
+function cellText(row: ManualRegistrationSource, key: string): string {
+  if (key === 'registered_at') return formatRegisteredAt(row)
+  const value = (row as unknown as Record<string, unknown>)[key]
+  return value === null || value === undefined || value === '' ? '—' : String(value)
+}
 
 const page = ref(1)
 const pageSize = ref(20)

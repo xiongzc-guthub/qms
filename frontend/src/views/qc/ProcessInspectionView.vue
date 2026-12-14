@@ -16,44 +16,12 @@
     </div>
 
     <div class="qms-page__body">
+      <div class="qms-toolbar">
+        <div class="qms-toolbar__right"><TableColumnSettings :settings="columnSettings" /></div>
+      </div>
       <el-table v-loading="loading" :data="rows" row-key="id" class="qms-table" border stripe height="100%">
-        <el-table-column prop="id" label="检验单号" min-width="105" />
-        <template v-if="manualRegistration">
-          <el-table-column prop="source.document_no" :label="documentLabel" min-width="140" show-overflow-tooltip />
-          <el-table-column v-if="workType === 'sales-return'" prop="source.sales_order_no" :label="salesOrderNoLabel" min-width="150" show-overflow-tooltip />
-          <el-table-column v-if="workType === 'production-return'" prop="source.shop_task_no" :label="shopTaskNoLabel" min-width="150" show-overflow-tooltip />
-          <el-table-column prop="source.line_no" label="行号" min-width="82" show-overflow-tooltip />
-          <el-table-column prop="source.lot_no" label="批号" min-width="138" show-overflow-tooltip />
-          <template v-if="workType === 'transfer'">
-            <el-table-column prop="source.from_warehouse" label="移出库房" min-width="130" show-overflow-tooltip />
-            <el-table-column prop="source.to_warehouse" label="移入库房" min-width="130" show-overflow-tooltip />
-          </template>
-        </template>
-        <template v-else>
-          <el-table-column prop="source.task_card_no" label="任务卡号" min-width="140" show-overflow-tooltip />
-          <el-table-column prop="source.shop_task_no" label="车间任务号" min-width="140" show-overflow-tooltip />
-        </template>
-        <el-table-column prop="source.product_code" label="产品编码" min-width="138" show-overflow-tooltip />
-        <el-table-column prop="source.product_name" label="产品名称" min-width="160" show-overflow-tooltip />
-        <el-table-column :label="manualRegistration ? '登记送检量' : '送检量'" min-width="105">
-          <template #default="{ row }">{{ row.submitted_quantity }} {{ row.unit }}</template>
-        </el-table-column>
-        <el-table-column prop="sample_count" label="样本数" min-width="85" />
-        <el-table-column label="状态" min-width="90">
-          <template #default="{ row }">
-            <el-tag :type="row.status === 'COMPLETED' ? 'info' : 'warning'" size="small">{{ statusLabel(row.status) }}</el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column :label="judgementLabel" min-width="100">
-          <template #default="{ row }">
-            <el-tag v-if="row.judgement" :type="row.judgement === 'NG' ? 'danger' : 'success'" size="small">{{ row.judgement }}</el-tag>
-            <span v-else>未判定</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="操作" width="88" fixed="right">
-          <template #default="{ row }">
-            <el-button link type="primary" @click="openInspection(row.id)">{{ row.status === 'COMPLETED' ? '查看' : '录入' }}</el-button>
-          </template>
+        <el-table-column v-for="column in visibleColumns" :key="column.key" :prop="column.key" :label="column.label" :min-width="column.minWidth" show-overflow-tooltip>
+          <template #default="{ row }">{{ cellText(row, column.key) }}</template>
         </el-table-column>
         <template #empty>
           <div v-if="listError" role="alert">{{ listError }} <el-button link type="primary" @click="loadList">重试</el-button></div>
@@ -182,8 +150,12 @@ import {
   processWorkTypeFromMeta, recordProcessSample, salesOrderNoLabel, shopTaskNoLabel,
   type ProcessInspection, type ProcessInspectionRow, type ProcessInspectionSample, type ProcessPointResult,
 } from '@/api/processExecution'
+import TableColumnSettings from '@/components/TableColumnSettings.vue'
+import { useTableColumns } from '@/composables/useTableColumns'
+import { useUserStore } from '@/stores/user'
 
 // 路由切换时重新挂载页面，以清除录入草稿、筛选和分页状态。
+const user = useUserStore()
 const workType = processWorkTypeFromMeta(useRoute().meta.workType)
 const manualRegistration = isManualRegistrationWorkType(workType)
 const documentLabel = manualRegistration ? manualDocumentLabel(workType) : '单据号'
@@ -193,6 +165,36 @@ const inspectionLabel = {
   'production-return': '生产退料质量检验', 'last-piece': '末件质量检验', process: '过程检验',
 }[workType]
 const judgementLabel = workType === 'shipment' || workType === 'transfer' || workType === 'sales-return' || workType === 'production-return' ? '明细判定' : '整单判定'
+const columnSettings = useTableColumns({
+  accountKey: () => user.user?.id, pageKey: 'qc-process-inspection',
+  columns: [
+    { key: 'id', label: '检验单号', minWidth: 105 },
+    { key: 'source.document_no', label: documentLabel, minWidth: 140 },
+    ...(workType === 'sales-return' ? [{ key: 'source.sales_order_no', label: salesOrderNoLabel, minWidth: 150 }] : []),
+    ...(workType === 'production-return' ? [{ key: 'source.shop_task_no', label: shopTaskNoLabel, minWidth: 150 }] : []),
+    { key: 'source.line_no', label: '行号', minWidth: 82 },
+    { key: 'source.lot_no', label: '批号', minWidth: 138 },
+    ...(workType === 'transfer' ? [
+      { key: 'source.from_warehouse', label: '移出库房', minWidth: 130 },
+      { key: 'source.to_warehouse', label: '移入库房', minWidth: 130 },
+    ] : []),
+    ...(workType === 'process' ? [
+      { key: 'source.task_card_no', label: '任务卡号', minWidth: 140 },
+      { key: 'source.shop_task_no', label: '车间任务号', minWidth: 140 },
+    ] : []),
+    { key: 'source.product_code', label: '产品编码', minWidth: 138 },
+    { key: 'source.product_name', label: '产品名称', minWidth: 160 },
+    { key: 'submitted_quantity', label: manualRegistration ? '登记送检量' : '送检量', minWidth: 105 },
+    { key: 'sample_count', label: '样本数', minWidth: 85 },
+    { key: 'status', label: '状态', minWidth: 90 },
+    { key: 'judgement', label: judgementLabel, minWidth: 100 },
+  ],
+})
+const visibleColumns = columnSettings.visibleColumns
+function cellText(row: Record<string, unknown>, key: string): string {
+  const value = key.split('.').reduce<unknown>((acc, part) => (acc && typeof acc === 'object' ? (acc as Record<string, unknown>)[part] : undefined), row)
+  return value === null || value === undefined || value === '' ? '—' : String(value)
+}
 
 const keyword = ref('')
 const appliedSearch = ref('')

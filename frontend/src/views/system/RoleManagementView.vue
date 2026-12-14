@@ -2,6 +2,9 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import request, { unwrapDetail } from '@/api/request'
+import TableColumnSettings from '@/components/TableColumnSettings.vue'
+import { useTableColumns } from '@/composables/useTableColumns'
+import { useUserStore } from '@/stores/user'
 
 const endpoint = '/roles/'
 interface Role {
@@ -23,6 +26,20 @@ const rows = ref<Role[]>([])
 const page = ref(1)
 const pageSize = ref(20)
 const total = ref(0)
+const user = useUserStore()
+const columnSettings = useTableColumns({
+  accountKey: () => user.user?.id, pageKey: 'sys-roles',
+  columns: [
+    { key: 'id', label: '编号', minWidth: 72 },
+    { key: 'code', label: '角色编码', minWidth: 132 },
+    { key: 'name', label: '角色名称', minWidth: 180 },
+    { key: 'is_active', label: '启用状态', minWidth: 98 },
+    { key: 'menu_count', label: '绑定资源', minWidth: 136 },
+    { key: 'user_count', label: '关联账号数', minWidth: 100 },
+    { key: 'remark', label: '备注', minWidth: 135 },
+  ],
+})
+const visibleColumns = columnSettings.visibleColumns
 const loading = ref(false)
 const error = ref('')
 const forbidden = ref(false)
@@ -203,20 +220,20 @@ async function deleteRole(role: Role) {
         </el-select>
       </el-form-item>
       <el-form-item><el-button type="primary" native-type="submit" :loading="loading" :disabled="forbidden">查询</el-button><el-button :disabled="forbidden" @click="resetRoles">重置</el-button></el-form-item>
-      <el-form-item class="create-role"><el-button type="primary" :disabled="forbidden || loading" @click="openEditor()">新建角色</el-button></el-form-item>
+      <el-form-item class="create-role"><TableColumnSettings :settings="columnSettings" /><el-button type="primary" :disabled="forbidden || loading" @click="openEditor()">新建角色</el-button></el-form-item>
     </el-form>
     <div v-if="error" class="roles-feedback" role="alert">{{ error }} <el-button v-if="!forbidden" link type="primary" @click="loadRoles">重试</el-button></div>
     <div class="qms-page__body roles-table">
       <el-table v-loading="loading" :data="rows" row-key="id" stripe height="100%" class="qms-table">
-        <el-table-column prop="id" label="编号" width="72" />
-        <el-table-column prop="code" label="角色编码" min-width="132" show-overflow-tooltip />
-        <el-table-column label="角色名称" min-width="180">
-          <template #default="{ row }"><span>{{ row.name }}</span><el-tag v-if="row.is_system" class="role-marker" size="small" type="warning">系统</el-tag><el-tag v-if="row.is_current_user_role" class="role-marker" size="small" type="info">本人</el-tag></template>
+        <el-table-column v-for="column in visibleColumns" :key="column.key" :prop="column.key" :label="column.label" :min-width="column.minWidth" show-overflow-tooltip>
+          <template #default="{ row }">
+            <template v-if="column.key === 'name'"><span>{{ row.name }}</span><el-tag v-if="row.is_system" class="role-marker" size="small" type="warning">系统</el-tag><el-tag v-if="row.is_current_user_role" class="role-marker" size="small" type="info">本人</el-tag></template>
+            <el-tag v-else-if="column.key === 'is_active'" size="small" :type="row.is_active ? 'success' : 'info'">{{ row.is_active ? '启用' : '停用' }}</el-tag>
+            <span v-else-if="column.key === 'menu_count'" :title="row.menu_codes?.join('、')">{{ row.menu_codes?.length ?? row.menu_ids?.length ?? 0 }} 项菜单/操作</span>
+            <template v-else-if="column.key === 'user_count'">{{ row.user_count ?? 0 }} 个</template>
+            <template v-else>{{ row[column.key] ?? '—' }}</template>
+          </template>
         </el-table-column>
-        <el-table-column label="启用状态" width="98"><template #default="{ row }"><el-tag size="small" :type="row.is_active ? 'success' : 'info'">{{ row.is_active ? '启用' : '停用' }}</el-tag></template></el-table-column>
-        <el-table-column label="绑定资源" min-width="136"><template #default="{ row }"><span :title="row.menu_codes?.join('、')">{{ row.menu_codes?.length ?? row.menu_ids?.length ?? 0 }} 项菜单/操作</span></template></el-table-column>
-        <el-table-column label="关联账号数" width="100"><template #default="{ row }">{{ row.user_count ?? 0 }} 个</template></el-table-column>
-        <el-table-column label="备注" min-width="135" show-overflow-tooltip><template #default="{ row }">{{ row.remark || '—' }}</template></el-table-column>
         <el-table-column label="操作" width="178">
           <template #default="{ row }">
             <el-button link type="primary" :disabled="operation" @click="openEditor(row)">编辑</el-button>

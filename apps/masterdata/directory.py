@@ -54,23 +54,14 @@ class PersonnelSerializer(DirectorySerializer):
 
 
 class SupplierSerializer(DirectorySerializer):
-    def validate(self, attrs):
-        attrs = super().validate(attrs)
-        if "mes_source_id" in self.initial_data:
-            raise serializers.ValidationError({"mes_source_id": "MES 来源标识为只读字段。"})
-        if self.instance is not None and self.instance.mes_source_id:
-            if "code" in attrs and attrs["code"] != self.instance.code:
-                raise serializers.ValidationError({"code": "MES 来源供应商的编码不能修改。"})
-        return attrs
-
     class Meta:
         model = Supplier
         fields = DIRECTORY_FIELDS + (
             "contact_name", "phone", "email", "address", "supplier_type", "tax_rate",
             "payment_terms", "settlement_method", "bank_name", "order_acceptance_method",
-            "quotation_enabled", "mes_source_id",
+            "quotation_enabled",
         )
-        read_only_fields = ("created_by", "updated_by", "mes_source_id")
+        read_only_fields = ("created_by", "updated_by")
 
 
 class DirectoryViewSet(viewsets.ModelViewSet):

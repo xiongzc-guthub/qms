@@ -20,8 +20,9 @@ class ShipmentMigrationTests(TransactionTestCase):
         self.addCleanup(self.restore_migrations)
         executor = MigrationExecutor(connection)
         # 还原历史检验类别结构，以便用当时的字段写入验收数据。
-        executor.migrate([('qc_config', '0003_processscraprule_code'), self.previous])
-        old = executor.loader.project_state([self.previous]).apps
+        executor.migrate([('masterdata', '0003_mes_definitions'),
+                               ('qc_config', '0003_processscraprule_code'), self.previous])
+        old = executor.loader.project_state([self.previous, ('masterdata', '0003_mes_definitions')]).apps
         Source = old.get_model('qc_order', 'ProcessSamplingItem')
         actor = User.objects.create_user(username='shipment-migration')
         material = old.get_model('masterdata', 'Material').objects.create(code='SHIP-MIG-P', name='原有完工产品')

@@ -106,6 +106,27 @@ const router = createRouter({
           component: () => import('@/views/system/RoleManagementView.vue'), meta: { title: '角色管理' },
         },
         {
+          path: 'sys/integration', name: 'integration-platform',
+          component: () => import('@/views/system/IntegrationPlatformView.vue'),
+          meta: { title: '接口配置', workMenu: 'sys.integration.config' },
+        },
+        {
+          path: 'sys/integration/debug', name: 'integration-debug',
+          component: () => import('@/views/system/IntegrationDebugView.vue'),
+          meta: { title: '接口调试', workMenu: 'sys.integration.debug' },
+        },
+        {
+          path: 'sys/integration/monitor', name: 'integration-monitor',
+          component: () => import('@/views/system/IntegrationMonitorView.vue'),
+          meta: { title: '接口监控', workMenu: 'sys.integration.monitor' },
+        },
+        {
+          path: 'qc/scrap/1',
+          name: 'scrap-confirmation',
+          component: () => import('@/views/confirm/ScrapConfirmation.vue'),
+          meta: { title: '报废确认', workMenu: 'qc_scrap.1' },
+        },
+        {
           path: 'qc/incoming/sampling',
           name: 'incoming-sampling',
           component: () => import('@/views/qc/IncomingSamplingView.vue'),

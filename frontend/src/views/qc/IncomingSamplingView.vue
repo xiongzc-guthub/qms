@@ -33,7 +33,7 @@
                 <h2>{{ row.material_name || row.material_code }}的取样</h2>
                 <span>到货 {{ sampling.quantity ?? row.received_qty }} 件</span>
               </div>
-              <el-skeleton v-if="sampling.loading" :rows="3" />
+              <el-skeleton v-if="sampling.loading && !sampling.categories.length" :rows="3" />
               <div v-else-if="sampled(row)" class="sample-empty">
                 已生成检验单 {{ row.inspection_number || '' }}。
                 <RouterLink v-if="row.inspection_id" :to="inspectionLocation(row.inspection_id)" class="text-link">去检验</RouterLink>
@@ -43,10 +43,22 @@
                 <div v-if="sampling.loadFailed" class="sample-empty">
                   <el-button @click="openSampling(row, true)">重新加载取样配置</el-button>
                 </div>
-                <div v-else-if="!sampling.methods.length" class="sample-empty">
-                  没有可用的取样方法。请先维护并启用该物料或通用的来料检查配置及点检项目。
+                <div v-else-if="!sampling.categories.length" class="sample-empty">
+                  没有可用的检验类别。请先维护并启用该物料或通用的来料检验内容，并在检验类别定义中归属「来料检」。
                 </div>
                 <form v-else class="sample-form" @submit.prevent="submitSampling(row)">
+                  <div class="category-picker">
+                    <label for="sampling-category">检验类别</label>
+                    <el-select id="sampling-category" :model-value="sampling.categoryId" :disabled="submitting || sampling.methodsLoading"
+                      placeholder="选择检验类别" style="width: 220px" aria-label="检验类别" @update:model-value="(value: unknown) => chooseCategory(row, typeof value === 'number' ? value : null)">
+                      <el-option v-for="item in sampling.categories" :key="item.id" :label="item.name" :value="item.id" />
+                    </el-select>
+                    <span class="sample-hint">不同检验类别对应不同检验方法，选定后再确认取样数量。</span>
+                  </div>
+                  <div v-if="!sampling.methods.length" class="sample-empty">
+                    该检验类别下没有可用的检验方法。请先维护并启用对应的检验内容及点检项目。
+                  </div>
+                  <template v-if="sampling.methods.length">
                   <p class="sample-hint">按比例建议，可手改。每种方法不超过到货数量；无比例时请手工填写，非必检方法填 0 表示不取样。</p>
                   <div class="methods-grid">
                     <div v-for="method in sampling.methods" :key="method.id" class="method-row">
@@ -61,8 +73,7 @@
                           <li v-for="(section, index) in method.sections" :key="index">
                             <span>{{ section.category_name }}（{{ section.required ? '必检' : '非必检' }}）</span>
                             <span>{{ section.ratio_percent == null ? '未设比例' : `比例 ${section.ratio_percent}%` }}{{ section.suggested_count == null ? '' : `，建议 ${section.suggested_count} 件` }}</span>
-                            <span v-if="section.item_names?.length" class="item-names">点检项目：{{ section.item_names.join('、') }}</span>
-                            <span v-else class="field-error">未配置启用的点检项目</span>
+                            <span v-if="!section.item_names?.length" class="field-error">未配置启用的点检项目</span>
                           </li>
                         </ul>
                       </div>
@@ -78,6 +89,7 @@
                       </div>
                     </div>
                   </div>
+                  </template>
                   <div class="sample-actions">
                     <el-button v-if="sampling.error" :disabled="submitting" @click="openSampling(row, true)">刷新取样配置</el-button>
                     <el-button :disabled="submitting" @click="closeSampling">取消</el-button>
@@ -89,7 +101,7 @@
           </template>
         </el-table-column>
         <el-table-column v-for="column in visibleColumns" :key="column.key" :prop="column.key" :label="column.label"
-          :width="column.width" :min-width="column.minWidth" :show-overflow-tooltip="column.key !== 'status'">
+          :width="column.width" :min-width="column.minWidth" :show-overflow-tooltip="true">
           <template #default="{ row }">
             <el-tag v-if="column.key === 'status'" :type="sampled(row) ? 'success' : 'info'" size="small">{{ sampled(row) ? '已取样' : '待取样' }}</el-tag>
             <template v-else>{{ cellText(row, column.key) }}</template>
@@ -192,7 +204,8 @@ type Arrival = {
 }
 type MethodSection = { category_name: string; required: boolean; ratio_percent: number | string | null; suggested_count: number | null; item_names: string[] }
 type SamplingMethod = { id: number; name: string; sections: MethodSection[]; suggested_count: number | null }
-type SampleDraft = { methods: SamplingMethod[]; received_qty: number; fingerprint?: string }
+type SamplingCategory = { id: number; code: string; name: string }
+type SampleDraft = { categories: SamplingCategory[]; category_id: number | null; methods: SamplingMethod[]; received_qty: number; fingerprint?: string }
 type Inspection = { id: number; number: string }
 type MaterialOption = { id: number; code: string; name: string; status: string }
 type Page<T> = { records: T[]; total: number }
@@ -298,6 +311,7 @@ function changePage(next: number) { if (next !== page.value && !submitting.value
 function changePageSize(next: number) { if (next !== pageSize.value && !submitting.value) { closeSampling(); pageSize.value = next; page.value = 1; void load() } }
 
 const sampling = reactive({ rowId: null as number | null, quantity: null as number | null, fingerprint: undefined as string | undefined,
+  categories: [] as SamplingCategory[], categoryId: null as number | null, methodsLoading: false,
   methods: [] as SamplingMethod[], counts: {} as Record<number, string>, methodErrors: {} as Record<number, string>,
   loading: false, loadFailed: false, error: '' })
 const expandedKeys = computed(() => sampling.rowId === null ? [] : [sampling.rowId])
@@ -321,6 +335,9 @@ async function openSampling(row: Arrival, reload = false) {
   sampling.rowId = row.id
   sampling.quantity = null
   sampling.fingerprint = undefined
+  sampling.categories = []
+  sampling.categoryId = null
+  sampling.methodsLoading = false
   sampling.methods = []
   sampling.counts = {}
   sampling.methodErrors = {}
@@ -329,20 +346,51 @@ async function openSampling(row: Arrival, reload = false) {
   sampling.loading = !sampled(row)
   if (sampled(row)) return
   try {
-    const draft = unwrap<SampleDraft>(await request.get<unknown, unknown>(samplingUrl(row.id)))
-    if (!alive || sequence !== sampleSequence) return
-    if (!Array.isArray(draft?.methods) || !Number.isSafeInteger(draft.received_qty) || draft.received_qty < 1) throw new Error('取样配置格式无效')
-    sampling.quantity = draft.received_qty
-    sampling.fingerprint = draft.fingerprint
-    sampling.methods = draft.methods
-    for (const method of draft.methods) sampling.counts[method.id] = method.suggested_count == null ? '' : String(method.suggested_count)
+    const draft = await loadSamplingDraft(row.id, null, sequence)
+    if (!draft) return
+    sampling.categories = draft.categories
+    // 只有一个可用类别时直接带出该类别的方法，减少一次点击。
+    if (draft.categories.length === 1) await chooseCategory(row, draft.categories[0]!.id)
   } catch (error) {
-    if (alive && sequence === sampleSequence) {
+    if (alive && sequence === sampleSequence && !sampling.loadFailed) {
       sampling.loadFailed = true
       sampling.error = errorMessage(error, '加载取样配置失败。')
       if (isAxiosError(error) && error.response?.status === 409) void load()
     }
   } finally { if (alive && sequence === sampleSequence) sampling.loading = false }
+}
+async function loadSamplingDraft(id: number, categoryId: number | null, sequence: number): Promise<SampleDraft | undefined> {
+  const query = categoryId == null ? '' : `?category_id=${categoryId}`
+  const draft = unwrap<SampleDraft>(await request.get<unknown, unknown>(`${samplingUrl(id)}${query}`))
+  if (!alive || sequence !== sampleSequence) return undefined
+  if (!Array.isArray(draft?.methods) || !Array.isArray(draft?.categories) || !Number.isSafeInteger(draft.received_qty) || draft.received_qty < 1) {
+    throw new Error('取样配置格式无效')
+  }
+  sampling.quantity = draft.received_qty
+  sampling.fingerprint = draft.fingerprint
+  sampling.categoryId = draft.category_id ?? null
+  sampling.methods = draft.methods
+  sampling.counts = {}
+  sampling.methodErrors = {}
+  for (const method of draft.methods) sampling.counts[method.id] = method.suggested_count == null ? '' : String(method.suggested_count)
+  return draft
+}
+/** 选定检验类别后重新拉取该类别下的检验方法与建议数量。 */
+async function chooseCategory(row: Arrival, categoryId: number | null) {
+  if (submitting.value) return
+  const sequence = ++sampleSequence
+  sampling.categoryId = categoryId
+  sampling.methodsLoading = true
+  sampling.error = ''
+  sampling.loadFailed = false
+  try {
+    await loadSamplingDraft(row.id, categoryId, sequence)
+  } catch (error) {
+    if (alive && sequence === sampleSequence) {
+      sampling.methods = []
+      sampling.error = errorMessage(error, '加载该检验类别的检验方法失败。')
+    }
+  } finally { if (alive && sequence === sampleSequence) sampling.methodsLoading = false }
 }
 function setCount(id: number, value: string) { sampling.counts[id] = value; delete sampling.methodErrors[id]; sampling.error = '' }
 function integer(text: string): number | undefined {
@@ -371,7 +419,7 @@ function samplingPayload() {
   })
   if (Object.keys(sampling.methodErrors).length) { sampling.error = '请检查各方法的取样数量。'; return }
   if (!methods.some((method) => method.sample_count > 0)) { sampling.error = '请至少选择一种方法，并填写大于 0 的取样数量。'; return }
-  return { methods, fingerprint: sampling.fingerprint }
+  return { methods, fingerprint: sampling.fingerprint, ...(sampling.categoryId == null ? {} : { category_id: sampling.categoryId }) }
 }
 async function submitSampling(row: Arrival) {
   if (submitting.value || sampling.loading || row.id !== sampling.rowId || sampled(row)) return
@@ -541,6 +589,9 @@ h2, h3 { font-size: var(--el-font-size-base); }
 .text-link:hover { color: var(--el-color-primary); }
 .text-link:active { text-decoration-thickness: 2px; }
 .incoming-page :focus-visible, .arrival-editor :focus-visible { outline: 2px solid var(--el-color-primary-dark-2); outline-offset: -2px; }
+/* 输入组件外层已有聚焦边框，不再给内部文字输入框重复描边。 */
+.arrival-editor :deep(.el-input__inner:focus-visible),
+.arrival-editor :deep(.el-select__input:focus-visible) { outline: none; }
 .incoming-page :deep(button:disabled), .arrival-editor :deep(button:disabled) { cursor: not-allowed; opacity: 0.55; }
 .arrival-table { flex: 1; min-height: 0; min-width: 0; container-type: inline-size; }
 .arrival-table :deep(.el-table__expanded-cell) { padding: 0; }
@@ -552,13 +603,13 @@ h2, h3 { font-size: var(--el-font-size-base); }
 .sample-hint { margin: var(--space-1) 0; white-space: normal; line-height: 1.45; }
 .sample-error { margin: var(--space-2) 0; }
 .sample-empty, .table-feedback { padding: var(--space-2) 0; font-size: var(--el-font-size-base); white-space: normal; }
+.category-picker { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
 .methods-grid { margin: var(--space-2) 0; border-top: 1px solid var(--el-border-color-light); }
 .method-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(130px, 180px); gap: var(--space-4);
   padding: var(--space-2) 0; border-bottom: 1px solid var(--el-border-color-light); }
 .method-sections { padding-left: var(--space-4); margin: var(--space-1) 0 0; white-space: normal; }
 .method-sections li { line-height: 1.5; padding: var(--space-1) 0; }
 .method-sections span { margin-right: var(--space-2); }
-.item-names { color: var(--el-text-color-secondary); overflow-wrap: break-word; }
 .method-count label { display: block; margin-bottom: var(--space-1); }
 .field-error { color: var(--el-color-danger); }
 .sample-actions { display: flex; justify-content: flex-end; }

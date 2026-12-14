@@ -2,6 +2,8 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import request, { unwrapDetail } from '@/api/request'
+import TableColumnSettings from '@/components/TableColumnSettings.vue'
+import { useTableColumns } from '@/composables/useTableColumns'
 import { useUserStore } from '@/stores/user'
 
 const endpoint = '/users/'
@@ -30,6 +32,17 @@ const accounts = ref<Account[]>([])
 const query = reactive({ keyword: '', status: '' })
 const applied = ref({ ...query })
 const page = ref(1), size = ref(20), total = ref(0)
+const columnSettings = useTableColumns({
+  accountKey: () => me.user?.id, pageKey: 'sys-users',
+  columns: [
+    { key: 'name', label: '姓名', minWidth: 100 },
+    { key: 'username', label: '登录账号', minWidth: 142 },
+    { key: 'dept_name', label: '部门', minWidth: 134 },
+    { key: 'personnel_code', label: '人员编号', minWidth: 120 },
+    { key: 'is_active', label: '账号状态', minWidth: 145 },
+  ],
+})
+const visibleColumns = columnSettings.visibleColumns
 const listLoading = ref(false), listError = ref(''), forbidden = ref(false)
 const selected = ref<Account | null>(null), selectionId = ref<number | null>(null)
 const detailLoading = ref(false), detailError = ref('')
@@ -257,7 +270,7 @@ async function toggleRole(role: Assignment, value: boolean) {
 
     <div class="user-main">
       <section class="user-panel account-panel" aria-labelledby="users-heading">
-        <div class="panel-head"><h2 id="users-heading">用户账号</h2><el-button type="primary" :disabled="forbidden || listLoading" @click="openEditor()">新增用户</el-button></div>
+        <div class="panel-head"><h2 id="users-heading">用户账号</h2><div class="panel-actions"><TableColumnSettings :settings="columnSettings"/><el-button type="primary" :disabled="forbidden || listLoading" @click="openEditor()">新增用户</el-button></div></div>
         <el-form class="account-filters" inline aria-label="用户筛选" @submit.prevent="search">
           <el-form-item label="关键词"><el-input v-model="query.keyword" aria-label="用户关键词" placeholder="姓名 / 登录账号 / 人员编号" clearable /></el-form-item>
           <el-form-item label="账号状态"><el-select v-model="query.status" class="status-filter" aria-label="账号状态" placeholder="全部" clearable><el-option label="启用" value="true" /><el-option label="停用" value="false" /></el-select></el-form-item>
@@ -268,11 +281,13 @@ async function toggleRole(role: Assignment, value: boolean) {
           <el-table v-loading="listLoading" :data="accounts" row-key="id" stripe height="100%" class="qms-table"
             :row-class-name="accountRow" @row-click="selectAccount">
             <el-table-column type="index" label="序号" width="60" :index="(i: number) => (page - 1) * size + 1 + i" />
-            <el-table-column prop="name" label="姓名" min-width="100" show-overflow-tooltip />
-            <el-table-column label="登录账号" min-width="142"><template #default="{ row }"><el-button link type="primary" :aria-current="row.id === selectionId ? 'true' : undefined" @click.stop="selectAccount(row)">{{ row.username }}</el-button></template></el-table-column>
-            <el-table-column prop="dept_name" label="部门" min-width="134" show-overflow-tooltip />
-            <el-table-column prop="personnel_code" label="人员编号" min-width="120" />
-            <el-table-column label="账号状态" min-width="145"><template #default="{ row }"><el-tag :type="row.is_active ? 'success' : 'info'" size="small">{{ row.is_active ? '启用' : '停用' }}</el-tag><el-tag v-if="row.must_change_password" type="warning" size="small" class="password-tag">待改密</el-tag></template></el-table-column>
+            <el-table-column v-for="column in visibleColumns" :key="column.key" :prop="column.key" :label="column.label" :min-width="column.minWidth" show-overflow-tooltip>
+              <template #default="{ row }">
+                <el-button v-if="column.key === 'username'" link type="primary" :aria-current="row.id === selectionId ? 'true' : undefined" @click.stop="selectAccount(row)">{{ row.username }}</el-button>
+                <span v-else-if="column.key === 'is_active'"><el-tag :type="row.is_active ? 'success' : 'info'" size="small">{{ row.is_active ? '启用' : '停用' }}</el-tag><el-tag v-if="row.must_change_password" type="warning" size="small" class="password-tag">待改密</el-tag></span>
+                <template v-else>{{ row[column.key] ?? '—' }}</template>
+              </template>
+            </el-table-column>
             <el-table-column label="操作" width="178"><template #default="{ row }">
               <span v-if="protectedAccount(row)" :title="protection(row)" class="muted">{{ row.id === me.user?.id ? '本人账号 · 受保护' : '超级管理员 · 受保护' }}</span>
               <template v-else><el-button link type="primary" :disabled="pendingAction" @click.stop="openEditor(row)">编辑</el-button><el-button link type="warning" :disabled="pendingAction || !row.is_active" :title="row.is_active ? undefined : '停用账号不能重置密码'" @click.stop="resetPassword(row)">重置密码</el-button></template>
@@ -371,6 +386,7 @@ async function toggleRole(role: Assignment, value: boolean) {
 .account-filters { display: flex; flex-wrap: wrap; padding: 4px 12px 10px; gap: 8px 14px; }
 .account-filters :deep(.el-form-item) { margin: 0; }
 .status-filter { width: 104px; }
+.panel-actions { display: flex; align-items: center; gap: 8px; }
 .account-table { height: clamp(170px, 25vh, 280px); }
 .pager { display: flex; justify-content: flex-end; padding: 8px 12px; }
 .password-tag { margin-left: 5px; }

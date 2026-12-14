@@ -101,9 +101,6 @@ class MaterialViewSet(viewsets.ModelViewSet):
         return MaterialDetailSerializer
 
     def destroy(self, request, *args, **kwargs):
-        if self.get_object().mes_source_id:
-            return Response({"code": 409, "msg": "该产品来自 MES，不能删除，可改为停用"},
-                            status=status.HTTP_409_CONFLICT)
         try:
             return super().destroy(request, *args, **kwargs)
         except ProtectedError:

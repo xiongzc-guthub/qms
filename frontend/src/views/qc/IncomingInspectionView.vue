@@ -5,6 +5,9 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import request, { unwrapDetail } from '@/api/request'
 import type { InspectionAttachmentScope } from '@/api/inspectionAttachments'
 import InspectionAttachmentDialog from '@/components/InspectionAttachmentDialog.vue'
+import TableColumnSettings from '@/components/TableColumnSettings.vue'
+import { useTableColumns } from '@/composables/useTableColumns'
+import { useUserStore } from '@/stores/user'
 
 const endpoint = '/qc/incoming/inspections/'
 type Outcome = 'OK' | 'NG'
@@ -112,11 +115,16 @@ const mayComplete = computed(() => !locked.value && !!detail.value?.methods.leng
 ))
 const formatter = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'medium', hour12: false })
 const listColumns = [
-  { prop: 'po_number', label: '采购单号', width: 142 }, { prop: 'project_name', label: '项目名称', width: 144 },
-  { prop: 'material_code', label: '物料编码', width: 140 }, { prop: 'material_name', label: '物料名称', width: 172 },
-  { prop: 'supplier_code', label: '供应商编码', width: 134 }, { prop: 'supplier_name', label: '供应商名称', width: 168 },
-  { prop: 'lot_no', label: '批次号', width: 128 }, { prop: 'received_qty', label: '到货数量', width: 100 },
+  { key: 'po_number', label: '采购单号', minWidth: 142 }, { key: 'project_name', label: '项目名称', minWidth: 144 },
+  { key: 'material_code', label: '物料编码', minWidth: 140 }, { key: 'material_name', label: '物料名称', minWidth: 172 },
+  { key: 'supplier_code', label: '供应商编码', minWidth: 134 }, { key: 'supplier_name', label: '供应商名称', minWidth: 168 },
+  { key: 'lot_no', label: '批次号', minWidth: 128 }, { key: 'received_qty', label: '到货数量', minWidth: 100 },
+  { key: 'number', label: '质检单号', minWidth: 146 }, { key: 'status', label: '状态', minWidth: 88 },
+  { key: 'sampled_at', label: '取样时间', minWidth: 160 }, { key: 'completed_at', label: '完结时间', minWidth: 160 },
 ] as const
+const user = useUserStore()
+const columnSettings = useTableColumns({ accountKey: () => user.user?.id, pageKey: 'qc-incoming-inspection', columns: listColumns })
+const visibleColumns = columnSettings.visibleColumns
 
 function isOutcome(value: unknown): value is Outcome { return value === 'OK' || value === 'NG' }
 function savedCount(entry: Method) { return entry.samples.filter((item) => isOutcome(item.result)).length }
@@ -360,6 +368,7 @@ async function completeInspection() {
         <el-form-item class="filter-actions">
           <el-button type="primary" native-type="submit" :loading="listLoading">查询</el-button>
           <el-button @click="reset">重置</el-button>
+          <TableColumnSettings :settings="columnSettings" />
         </el-form-item>
       </el-form>
       <el-alert v-if="filterError" :title="filterError" type="warning" :closable="false" show-icon />
@@ -375,21 +384,16 @@ async function completeInspection() {
       <div class="order-table">
         <el-table v-loading="listLoading" :data="rows" row-key="id" stripe height="100%" class="qms-table" :row-class-name="orderRow" @row-click="selectInspection">
           <el-table-column type="index" label="序号" :index="(i: number) => (page - 1) * pageSize + i + 1" width="62" />
-          <el-table-column prop="number" label="质检单号" min-width="146">
+          <el-table-column v-for="column in visibleColumns" :key="column.key" :prop="column.key" :label="column.label" :min-width="column.minWidth" show-overflow-tooltip>
             <template #default="{ row }">
-              <el-button link type="primary" :aria-current="row.id === detail?.id ? 'true' : undefined" :disabled="busy" @click.stop="selectInspection(row)">
+              <el-button v-if="column.key === 'number'" link type="primary" :aria-current="row.id === detail?.id ? 'true' : undefined" :disabled="busy" @click.stop="selectInspection(row)">
                 {{ row.number }}
               </el-button>
+              <el-tag v-else-if="column.key === 'status'" :type="tone(row.status)" size="small">{{ label(row.status) }}</el-tag>
+              <template v-else-if="column.key === 'sampled_at' || column.key === 'completed_at'">{{ formatTime(row[column.key]) }}</template>
+              <template v-else>{{ text(row[column.key]) }}</template>
             </template>
           </el-table-column>
-          <el-table-column label="状态" width="88">
-            <template #default="{ row }"><el-tag :type="tone(row.status)" size="small">{{ label(row.status) }}</el-tag></template>
-          </el-table-column>
-          <el-table-column v-for="column in listColumns" :key="column.prop" :prop="column.prop" :label="column.label" :min-width="column.width" show-overflow-tooltip>
-            <template #default="{ row }">{{ text(row[column.prop]) }}</template>
-          </el-table-column>
-          <el-table-column label="取样时间" min-width="160"><template #default="{ row }">{{ formatTime(row.sampled_at) }}</template></el-table-column>
-          <el-table-column label="完结时间" min-width="160"><template #default="{ row }">{{ formatTime(row.completed_at) }}</template></el-table-column>
           <template #empty><span v-if="!listLoading">{{ listError ? '列表暂不可用' : '没有符合筛选条件的已取样质检单。' }}</span></template>
         </el-table>
       </div>
