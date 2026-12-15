@@ -104,18 +104,6 @@
               <el-option v-for="t in materialTypes" :key="t.value" :label="t.label" :value="t.value" />
             </el-select>
           </el-form-item>
-          <el-form-item label="分类">
-            <el-tree-select
-              v-model="form.category"
-              :data="treeData"
-              :props="{ label: 'name', children: 'children' }"
-              node-key="id"
-              check-strictly
-              clearable
-              style="width: 320px"
-              placeholder="请选择分类"
-            />
-          </el-form-item>
           <el-form-item label="规格">
             <el-input v-model="form.spec" style="width: 460px" placeholder="如 Φ150mm × 0.5mm" />
           </el-form-item>
@@ -231,7 +219,7 @@ function productCategory(row: Material) {
 
 function productValues(detail: Material) {
   return {
-    产品编码: detail.code, 产品名称: detail.name, 分类: productCategory(detail), 物料类型: detail.material_type_label,
+    产品编码: detail.code, 产品名称: detail.name, 物料类型: detail.material_type_label,
     规格: detail.spec, 图号: detail.drawing_no, 基础单位: detail.unit, 备注: detail.remark,
   }
 }
@@ -420,7 +408,7 @@ async function save() {
   saving.value = true
   try {
     const { code, name, material_type, spec, drawing_no, unit, status, remark } = form
-    const payload = { code, name, material_type, spec, drawing_no, unit, status, remark, category: form.category }
+    const payload = { code, name, material_type, spec, drawing_no, unit, status, remark }
     if (form.id) {
       await updateMaterial(form.id, payload)
       ElMessage.success('已保存')

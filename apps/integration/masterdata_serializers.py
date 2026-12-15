@@ -11,6 +11,7 @@ from apps.core.models import Dept
 from apps.masterdata.models import Material, Personnel, Supplier, material_code_validator
 from apps.qc_config.models import ProcessStep
 
+from .inbound_field_config import configured_fields
 from .models import MasterDataInterface
 
 
@@ -62,8 +63,11 @@ class StrictDecimal(serializers.DecimalField):
 
 
 class MasterDataInput(StrictObjectMixin, serializers.ModelSerializer):
-    request_id = StrictString(max_length=128, required=False, label='投递标识',
-                              help_text='选填；同一投递重试使用相同标识，新投递使用新标识。未提供时按报文内容去重。')
+    request_id = StrictString(
+        max_length=128, required=False, label='投递标识',
+        help_text='投递批次号，不是记录主键。仅用于同一次推送的重试去重：同一标识配相同内容不会重复处理，'
+                  '配不同内容会被拒绝（409）。改了内容请换新标识或干脆不传；不传时按报文内容去重。',
+    )
 
     serializer_field_mapping = {
         **serializers.ModelSerializer.serializer_field_mapping,
@@ -87,7 +91,10 @@ class MasterDataInput(StrictObjectMixin, serializers.ModelSerializer):
                 field.help_text = model_field.help_text or model_field.db_comment or ''
             # Identity conflicts are resolved under the receiver transaction, not here.
             field.validators = [v for v in field.validators if not isinstance(v, UniqueValidator)]
-        fields['code'].help_text = '稳定的外部业务编码；JSON 字符串，区分大小写，不允许变更。'
+        fields['code'].help_text = (
+            '记录唯一键：同一编码再次提交按修改处理（200 updated），内容未变返回 unchanged；'
+            '编码已被占用返回 409。建好之后不允许改编码。'
+        )
         return fields
 
     class Meta:
@@ -97,17 +104,13 @@ class MasterDataInput(StrictObjectMixin, serializers.ModelSerializer):
 class ProductInput(MasterDataInput):
     class Meta(MasterDataInput.Meta):
         model = Material
-        # 与「产品信息定义」表单逐项一致：编码、名称、物料类型、分类、规格、图号、基础单位、状态、备注。
-        # 早期 MES 快照字段（mes_source_id 等）不再属于入站契约，避免外部系统覆盖本地来源映射。
-        # 顺序与表单一致：编码、名称、物料类型、分类、规格、图号、基础单位、状态、备注。
-        fields = ('code', 'name', 'request_id', 'material_type', 'category', 'spec', 'drawing_no', 'unit',
-                  'status', 'remark')
-        field_labels = {'code': '产品编码', 'name': '产品名称', 'material_type': '物料类型', 'category': '产品分类',
-                        'unit': '基础单位', 'spec': '规格', 'drawing_no': '图号', 'status': '状态', 'remark': '备注'}
+        # 只接收界面可手工维护且外部确实提供的字段：编码、名称、规格、图号、基础单位、状态、备注。
+        # 物料类型与分类由 QMS 本地维护（新建默认原材料、分类不再录入），不接受外部写入。
+        fields = ('code', 'name', 'request_id', 'spec', 'drawing_no', 'unit', 'status', 'remark')
+        field_labels = {'code': '产品编码', 'name': '产品名称', 'unit': '基础单位', 'spec': '规格',
+                        'drawing_no': '图号', 'status': '状态', 'remark': '备注'}
         extra_kwargs = {
-            'material_type': {'required': True}, 'unit': {'required': True}, 'remark': {'max_length': 1024},
-            'category': {'allow_null': True, 'required': False,
-                         'help_text': 'QMS 物料分类 ID；不传或 null 表示未分类。'},
+            'unit': {'required': True}, 'remark': {'max_length': 1024},
             'status': {'required': False, 'help_text': '不传时保留当前状态，新建默认启用。'},
         }
 
@@ -143,6 +146,46 @@ class ProcessInput(MasterDataInput):
         fields = ('code', 'name', 'request_id', 'is_active', 'remark')
         field_labels = {'code': '工序编码', 'name': '工序名称'}
         extra_kwargs = {'code': {'validators': [material_code_validator]}}
+
+
+class _ConfiguredInputMixin:
+    """按参数字典调整契约：关闭的字段移出契约，改名的字段换成对外参数名。"""
+
+    field_config: dict = {}
+
+    def get_fields(self):
+        fields = super().get_fields()
+        if not self.field_config:
+            return fields
+        result = {}
+        for name, field in fields.items():
+            setting = self.field_config.get(name)
+            if setting is None:
+                result[name] = field
+                continue
+            if not setting['enabled']:
+                continue  # 关闭：不在契约里，报文带上会被按未定义字段拒绝。
+            external = setting['external'] or name
+            if external != name:
+                # 对外名不同：写入目标仍是内部字段名；source 与 source_attrs 要一起改，
+                # DRF 的取值路径是构造时算好的 source_attrs。
+                field.source = name
+                field.source_attrs = name.split('.')
+            result[external] = field
+        return result
+
+
+def configured_input(interface, field_config=None):
+    """返回按当前参数字典配置好的请求序列化器类。
+
+    受管字段集合固定取接口基础契约（去掉 request_id），不随参数启停或改名变化，
+    否则改一次字典就会把所有历史归属摘要判成冲突。
+    """
+    base = INPUTS[interface]
+    settings = configured_fields(interface.value) if field_config is None else field_config
+    managed = tuple(name for name in base().fields if name != 'request_id')
+    return type(f'{base.__name__}Configured', (_ConfiguredInputMixin, base),
+                {'field_config': settings, 'managed_fields': managed})
 
 
 INPUTS = {

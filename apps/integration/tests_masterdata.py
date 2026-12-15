@@ -140,14 +140,14 @@ class MasterDataEndpointTests(APITestCase):
         product = Material.objects.get()
         # 只改 QMS 专属质量属性，不改受管字段，保证后续按原报文可以更新。
         Material.objects.filter(pk=product.pk).update(is_free_pass=True, brand='保留品牌', aql_level='A')
-        edited = self.post_data('product', data={'code': product.code, 'name': '修改后', 'material_type': 'RAW', 'unit': '片',
+        edited = self.post_data('product', data={'code': product.code, 'name': '修改后', 'unit': '片',
                                                  'status': 'DISABLED', 'request_id': 'edit-2'})
         self.assertEqual(edited.status_code, 200, edited.data)
         self.assertEqual(edited.data['data']['action'], 'updated')
         product.refresh_from_db()
         self.assertEqual(product.status, 'DISABLED')
         # 用当前受管原文重放：内容一致应识别为重试或无变更。
-        replay = self.post_data('product', data={'code': product.code, 'name': '修改后', 'material_type': 'RAW', 'unit': '片',
+        replay = self.post_data('product', data={'code': product.code, 'name': '修改后', 'unit': '片',
                                                  'status': 'DISABLED', 'drawing_no': 'P-001'})
         self.assertEqual(replay.status_code, 200, replay.data)
         self.assertEqual(replay.data['data']['action'], 'unchanged')
@@ -167,32 +167,38 @@ class MasterDataEndpointTests(APITestCase):
         product.refresh_from_db()
         self.assertEqual(product.name, '本地修改')
 
-    def test_product_category_and_status_are_accepted(self):
-        """界面字段分类与状态可下发：分类按 ID 落库，状态按值写入且不传时保留现值。"""
+    def test_product_status_is_accepted_but_type_and_category_are_not(self):
+        """状态可下发；物料类型与分类由 QMS 本地维护，报文带上即按未定义字段拒绝。"""
         from apps.masterdata.models import MaterialCategory
         category = MaterialCategory.objects.create(name='接口分类', code='API-CAT')
         self.enable('product')
         first = self.post_data('product', data={
-            'code': 'API-P-001', 'name': '接口产品', 'material_type': 'RAW', 'unit': '片',
-            'category': category.pk, 'status': 'DRAFT', 'spec': '25x80', 'drawing_no': 'D-01', 'remark': '接口自测',
+            'code': 'API-P-001', 'name': '接口产品', 'unit': '片',
+            'status': 'DRAFT', 'spec': '25x80', 'drawing_no': 'D-01', 'remark': '接口自测',
         })
         self.assertEqual(first.status_code, 201, first.data)
         product = Material.objects.get(code='API-P-001')
-        self.assertEqual((product.category_id, product.status, product.spec, product.drawing_no), (category.pk, 'DRAFT', '25x80', 'D-01'))
+        self.assertEqual((product.status, product.spec, product.drawing_no), ('DRAFT', '25x80', 'D-01'))
+        # 默认物料类型为原材料，分类为空。
+        self.assertEqual(product.material_type, 'RAW')
+        self.assertIsNone(product.category_id)
         keep = self.post_data('product', data={
-            'code': 'API-P-001', 'name': '接口产品改名', 'material_type': 'RAW', 'unit': '片',
-            'category': category.pk, 'request_id': 'api-p-2',
+            'code': 'API-P-001', 'name': '接口产品改名', 'unit': '片', 'request_id': 'api-p-2',
         })
         self.assertEqual(keep.status_code, 200, keep.data)
         product.refresh_from_db()
         self.assertEqual((product.name, product.status), ('接口产品改名', 'DRAFT'))
-        released = self.post_data('product', data={
-            'code': 'API-P-001', 'name': '接口产品改名', 'material_type': 'RAW', 'unit': '片',
-            'category': None, 'status': 'ENABLED', 'request_id': 'api-p-3',
+        enabled = self.post_data('product', data={
+            'code': 'API-P-001', 'name': '接口产品改名', 'unit': '片', 'status': 'ENABLED', 'request_id': 'api-p-3',
         })
-        self.assertEqual(released.status_code, 200, released.data)
+        self.assertEqual(enabled.status_code, 200, enabled.data)
         product.refresh_from_db()
-        self.assertEqual((product.category_id, product.status), (None, 'ENABLED'))
+        self.assertEqual(product.status, 'ENABLED')
+        for field, value in (('material_type', 'SEMI'), ('category', category.pk)):
+            with self.subTest(field=field):
+                rejected = self.post_data('product', data={'code': 'API-P-001', 'name': '改名', 'unit': '片',
+                                                           field: value, 'request_id': f'api-{field}'})
+                self.assertEqual((rejected.status_code, rejected.data['code']), (400, 'invalid_payload'))
 
     def test_collisions_protect_legacy_and_cross_interface_codes(self):
         self.enable(*INPUTS)
@@ -262,7 +268,7 @@ class MasterDataEndpointTests(APITestCase):
         """接口字段必须与前端表单逐项一致，且都能落到数据库列上。"""
         # 期望顺序与各自表单的填写顺序一致。
         forms = {
-            'product': ['code', 'name', 'material_type', 'category', 'spec', 'drawing_no', 'unit', 'status', 'remark'],
+            'product': ['code', 'name', 'spec', 'drawing_no', 'unit', 'status', 'remark'],
             'supplier': ['code', 'name', 'address', 'tax_rate', 'supplier_type', 'contact_name', 'phone', 'email',
                          'payment_terms', 'settlement_method', 'bank_name', 'order_acceptance_method', 'remark',
                          'quotation_enabled', 'is_active'],
@@ -289,6 +295,81 @@ class MasterDataEndpointTests(APITestCase):
             with self.subTest(key=key):
                 self.assertFalse(retired & set(serializer().fields))
 
+    def test_field_config_renames_and_disables_parameters(self):
+        """参数字典：改名后旧名失效，关闭后报文带上即拒绝，接口调试文档同步变化。"""
+        self.enable('product')
+        first = self.post_data('product', data={'code': 'CFG-001', 'name': '配置前', 'unit': '片'})
+        self.assertEqual(first.status_code, 201, first.data)
+
+        # 改名 spec→specification，关闭 drawing_no。
+        saved = self.admin_api.put(reverse('inbound-masterdata-field-config', args=['product']), {
+            'fields': [
+                {'field': 'code', 'enabled': True, 'external_name': 'code'},
+                {'field': 'name', 'enabled': True, 'external_name': 'name'},
+                {'field': 'spec', 'enabled': True, 'external_name': 'specification'},
+                {'field': 'drawing_no', 'enabled': False, 'external_name': 'drawing_no'},
+                {'field': 'unit', 'enabled': True, 'external_name': 'unit'},
+            ],
+        }, format='json')
+        self.assertEqual(saved.status_code, 200, saved.data)
+        names = [entry['field'] for entry in saved.data['data']['fields']]
+        self.assertEqual(names, ['code', 'name', 'request_id', 'spec', 'drawing_no', 'unit', 'status', 'remark'])
+        spec = next(entry for entry in saved.data['data']['fields'] if entry['field'] == 'spec')
+        self.assertEqual((spec['external_name'], spec['enabled']), ('specification', True))
+
+        # 用新名字提交成功，旧名字被当作未定义字段。
+        renamed = self.post_data('product', data={'code': 'CFG-001', 'name': '配置后', 'unit': '片',
+                                                  'specification': '20x20', 'request_id': 'cfg-2'})
+        self.assertEqual(renamed.status_code, 200, renamed.data)
+        self.assertEqual(renamed.data['data']['action'], 'updated')
+        self.assertEqual(Material.objects.get(code='CFG-001').spec, '20x20')
+        old_name = self.post_data('product', data={'code': 'CFG-001', 'name': '配置后', 'unit': '片',
+                                                   'spec': '30x30', 'request_id': 'cfg-3'})
+        self.assertEqual((old_name.status_code, old_name.data['code']), (400, 'invalid_payload'))
+        # 关闭的字段带上同样拒绝。
+        disabled = self.post_data('product', data={'code': 'CFG-001', 'name': '配置后', 'unit': '片',
+                                                   'drawing_no': 'D-9', 'request_id': 'cfg-4'})
+        self.assertEqual((disabled.status_code, disabled.data['code']), (400, 'invalid_payload'))
+
+        # 文档与调试页面读取同一份配置。
+        manifest = self.admin_api.get(reverse('inbound-masterdata-manifest')).data['data']['interfaces']
+        product = next(item for item in manifest if item['key'] == 'product')
+        self.assertEqual([entry['name'] for entry in product['fields']],
+                         ['code', 'name', 'request_id', 'specification', 'unit', 'status', 'remark'])
+        self.assertIn('specification', product['request_example'])
+        self.assertNotIn('drawing_no', product['request_example'])
+
+        # 恢复默认后旧名重新可用。
+        restored = self.admin_api.delete(reverse('inbound-masterdata-field-config', args=['product']))
+        self.assertEqual(restored.status_code, 200, restored.data)
+        back = self.post_data('product', data={'code': 'CFG-001', 'name': '配置后', 'unit': '片',
+                                               'spec': '30x30', 'request_id': 'cfg-5'})
+        self.assertEqual(back.status_code, 200, back.data)
+        self.assertEqual(Material.objects.get(code='CFG-001').spec, '30x30')
+
+    def test_field_config_rejects_invalid_entries(self):
+        """必填参数不能关闭、对外名不能重复也不能非法。"""
+        url = reverse('inbound-masterdata-field-config', args=['supplier'])
+        cases = [
+            ([{'field': 'code', 'enabled': False}], 'code', '必填'),
+            ([{'field': 'phone', 'external_name': '1bad'}], 'phone', '对外参数名'),
+            ([{'field': 'not_a_field', 'enabled': True}], 'fields', '未定义'),
+        ]
+        for payload, key, keyword in cases:
+            with self.subTest(key=key):
+                response = self.admin_api.put(url, {'fields': payload}, format='json')
+                self.assertEqual(response.status_code, 400, response.data)
+                self.assertIn(key, response.data['fields'])
+                self.assertIn(keyword, str(response.data['fields'][key]))
+        # 对外参数名与另一个字段撞车。
+        for payload in ([{'field': 'name', 'external_name': 'code'}], [{'field': 'code', 'external_name': 'name'}]):
+            with self.subTest(payload=payload):
+                response = self.admin_api.put(url, {'fields': payload}, format='json')
+                self.assertEqual(response.status_code, 400, response.data)
+                self.assertIn('重复', str(response.data['fields']))
+        self.assertEqual(self.admin_api.put(url, {'wrong': []}, format='json').status_code, 400)
+        self.assertEqual(self.admin_api.get(reverse('inbound-masterdata-field-config', args=['other'])).status_code, 404)
+
     def test_manifest_request_response_examples_and_openapi_remain_in_sync(self):
         response = self.admin_api.get(reverse('inbound-masterdata-manifest'))
         self.assertEqual(response.status_code, 200)
@@ -314,8 +395,7 @@ class MasterDataEndpointTests(APITestCase):
             if key == 'product':
                 # 与产品信息定义表单逐项一致：编码、名称、物料类型、分类、规格、图号、基础单位、状态、备注。
                 self.assertEqual(set(fields['properties']), {
-                    'code', 'name', 'request_id', 'material_type', 'category', 'unit', 'spec', 'drawing_no',
-                    'status', 'remark',
+                    'code', 'name', 'request_id', 'unit', 'spec', 'drawing_no', 'status', 'remark',
                 })
 
 

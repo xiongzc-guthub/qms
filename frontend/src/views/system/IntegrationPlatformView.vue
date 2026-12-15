@@ -36,7 +36,8 @@
           </template>
         </el-table-column>
         <el-table-column label="操作" width="150"><template #default="{ row }">
-          <el-button v-if="row.key || row.master" type="primary" link @click.stop="goDebugWith(row)">接口调试</el-button>
+          <el-button v-if="row.master" type="primary" link @click.stop="openFieldConfig(row)">接口配置</el-button>
+          <el-button v-else-if="row.key" type="primary" link @click.stop="goDebugWith(row)">接口调试</el-button>
           <el-button v-if="catalog.masterFailed.value && (row.key || row.master)" link @click="catalog.load">重试</el-button>
         </template></el-table-column>
       </el-table>
@@ -55,6 +56,41 @@
     <div v-if="tab === 'outbound'" class="qms-toolbar pagination" aria-label="出站配置分页">
       <el-pagination :current-page="page" :page-size="30" :total="total" layout="total, prev, pager, next" @current-change="changePage"/>
     </div>
+
+    <el-dialog v-model="fieldOpen" :title="`接口配置 · ${fieldTitle}`" width="min(680px, 96vw)" :close-on-click-modal="false" :close-on-press-escape="!fieldSaving" :show-close="!fieldSaving">
+      <el-alert type="info" :closable="false" class="field-config__hint"
+        title="关闭的参数不再属于接口契约，报文带上会按未定义字段返回 400；改过的参数名同步到接口调试页，旧名不再接受。" />
+      <el-table :data="fieldRows" border size="small" max-height="420" class="qms-table">
+        <el-table-column label="参数" min-width="180">
+          <template #default="{ row }">
+            <span>{{ row.label }}</span>
+            <el-tag v-if="row.required" size="small" type="danger" effect="plain" class="field-config__tag">必填</el-tag>
+            <div class="field-config__field">{{ row.field }}</div>
+          </template>
+        </el-table-column>
+        <el-table-column label="对外参数名" min-width="200">
+          <template #default="{ row }">
+            <el-input v-model="row.external_name" size="small" maxlength="64" :disabled="!row.enabled || fieldSaving"
+              :placeholder="row.field" :aria-label="`${row.label} 的对外参数名`" />
+          </template>
+        </el-table-column>
+        <el-table-column label="是否启用" width="110" align="center">
+          <template #default="{ row }">
+            <el-switch :model-value="row.enabled" :disabled="row.required || fieldSaving"
+              :aria-label="`启用${row.label}`" @change="row.enabled = $event === true" />
+          </template>
+        </el-table-column>
+      </el-table>
+      <el-alert v-if="fieldError" type="error" :title="fieldError" :closable="false" role="alert" class="field-config__error" />
+      <template #footer>
+        <div class="field-config__footer">
+          <el-button link :disabled="fieldSaving" @click="resetFieldConfigRows">恢复默认</el-button>
+          <span class="field-config__spacer" />
+          <el-button :disabled="fieldSaving" @click="fieldOpen = false">取消</el-button>
+          <el-button type="primary" :loading="fieldSaving" @click="submitFieldConfig">保存</el-button>
+        </div>
+      </template>
+    </el-dialog>
 
     <el-dialog v-model="authOpen" title="标准入站统一鉴权配置" width="min(530px, 95vw)" :close-on-click-modal="false" :close-on-press-escape="!authSaving" :show-close="!authSaving" @closed="authForm.password = ''">
       <el-form label-position="top" :disabled="authSaving" @submit.prevent="submitAuth">
@@ -103,8 +139,9 @@ import TableColumnSettings from '@/components/TableColumnSettings.vue'
 import { useTableColumns } from '@/composables/useTableColumns'
 import { useUserStore } from '@/stores/user'
 import { isAxiosError } from 'axios'
-import { fetchIntegrationOptions, listDispatch, saveDispatch, saveInboundAuth, saveReceiverSwitch, saveMasterSwitch } from '@/api/integrationPlatform'
-import type { DispatchConfig, IntegrationOptions } from '@/api/integrationPlatform'
+import { fetchFieldConfig, fetchIntegrationOptions, listDispatch, resetFieldConfig, saveDispatch, saveFieldConfig,
+  saveInboundAuth, saveReceiverSwitch, saveMasterSwitch } from '@/api/integrationPlatform'
+import type { DispatchConfig, FieldOption, IntegrationOptions, MasterKey } from '@/api/integrationPlatform'
 import { useInboundCatalog, type CatalogEntry } from './integrationContracts'
 
 const router = useRouter()
@@ -139,6 +176,50 @@ const authForm = ref({ enabled: false, account: '', password: '' })
 const toggleBusy = ref(false)
 
 watch(tab, value => { if (value === 'inbound') void catalog.load() }, { immediate: true })
+
+// ————— 接口配置：参数字典 —————
+const fieldOpen = ref(false), fieldSaving = ref(false), fieldError = ref('')
+const fieldKey = ref<MasterKey>('product')
+const fieldTitle = ref('')
+const fieldRows = ref<FieldOption[]>([])
+
+async function openFieldConfig(row: CatalogEntry) {
+  if (!row.master) return
+  fieldKey.value = row.master
+  fieldTitle.value = row.name
+  fieldRows.value = []
+  fieldError.value = ''
+  fieldOpen.value = true
+  await loadFieldConfig()
+}
+
+async function loadFieldConfig() {
+  try {
+    const response = await fetchFieldConfig(fieldKey.value)
+    fieldRows.value = response.data.interfaces[0]?.fields || []
+  } catch (error) { fieldError.value = errorText(error, '参数配置读取失败，请稍后重试。') }
+}
+
+function resetFieldConfigRows() {
+  fieldRows.value = fieldRows.value.map(row => ({
+    ...row, enabled: true, external_name: row.field,
+  }))
+}
+
+async function submitFieldConfig() {
+  fieldSaving.value = true
+  fieldError.value = ''
+  try {
+    const response = await saveFieldConfig(fieldKey.value, fieldRows.value.map(row => ({
+      field: row.field, enabled: row.enabled, external_name: (row.external_name || '').trim(),
+    })))
+    fieldRows.value = response.data.fields
+    ElMessage.success('接口配置已保存，接口调试页已同步')
+    catalog.masterFailed.value = false
+    await catalog.load()
+  } catch (error) { fieldError.value = errorText(error, '保存失败，请核对参数名是否重复或非法。') }
+  finally { fieldSaving.value = false }
+}
 
 function goDebug() { void router.push({ name: 'integration-debug' }) }
 function goDebugWith(row: CatalogEntry) {
@@ -279,4 +360,10 @@ h1 { margin: 0; min-width: 0; overflow-wrap: break-word; font-size: var(--el-fon
 .mapping-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)) auto; gap: 8px; margin-bottom: 8px; }
 .mappings { width: 100%; }
 .interfaces :deep(button:focus-visible) { outline: 2px solid var(--el-color-primary); outline-offset: 1px; }
+.field-config__hint { margin-bottom: 10px; }
+.field-config__tag { margin-left: 6px; }
+.field-config__field { font-size: 12px; color: var(--el-text-color-secondary); font-family: var(--qms-mono, monospace); }
+.field-config__error { margin-top: 10px; }
+.field-config__footer { display: flex; align-items: center; }
+.field-config__spacer { flex: 1; }
 </style>

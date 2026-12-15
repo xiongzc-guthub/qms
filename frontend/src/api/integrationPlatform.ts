@@ -46,6 +46,18 @@ const masters = root + 'inbound/master-data/'
 export const fetchMasterManifest = () => request.get<unknown, Envelope<{ version: number; interfaces: MasterContract[] }>>(masters + 'manifest/')
 export const fetchMasterConfig = () => request.get<unknown, Envelope<Record<MasterKey, ReceiverSwitch> & { can_manage: boolean }>>(masters + 'config/')
 export const saveMasterSwitch = (key: MasterKey, data: ReceiverSwitch) => request.patch<unknown, Envelope<ReceiverSwitch>>(masters + `config/${key}/`, data)
+
+/** 接口参数字典：哪些参数参与对接、对外参数名叫什么。 */
+export interface FieldOption {
+  field: string; label: string; required: boolean; enabled: boolean; external_name: string
+}
+export interface FieldConfigResult { interface: string; fields: FieldOption[] }
+export const fetchFieldConfig = (key: MasterKey) =>
+  request.get<unknown, Envelope<{ interfaces: { interface: string; fields: FieldOption[] }[] }>>(masters + `field-config/${key}/`)
+export const saveFieldConfig = (key: MasterKey, fields: { field: string; enabled: boolean; external_name: string }[]) =>
+  request.put<unknown, Envelope<FieldConfigResult>>(masters + `field-config/${key}/`, { fields })
+export const resetFieldConfig = (key: MasterKey) =>
+  request.delete<unknown, Envelope<FieldConfigResult>>(masters + `field-config/${key}/`)
 export const fetchReceiverSwitch = () => request.get<unknown, ReceiverSwitch>(receiver)
 export const saveReceiverSwitch = (data: ReceiverSwitch) => request.put<unknown, ReceiverSwitch>(receiver, data)
 export const listDispatch = (params: object) => request.get<unknown, Envelope<Pagination<DispatchConfig>>>(root + 'outbound-configs/', { params })

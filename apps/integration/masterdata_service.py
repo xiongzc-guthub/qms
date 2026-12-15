@@ -10,7 +10,7 @@ from django.views.decorators.debug import sensitive_variables
 
 from apps.business_codes.models import BusinessCode
 from apps.core.models import Dept
-from apps.masterdata.models import Material, MaterialCategory
+from apps.masterdata.models import Material
 
 from .inbound_errors import InboundError
 from .models import InboundLog, MasterDataInboundConfig, MasterDataInboundOwnership
@@ -31,6 +31,8 @@ PREVIOUS_MANAGED_FIELD_SETS = (
     # 补入分类与状态之后、删除 MES 来源字段之前。
     ('code', 'name', 'material_type', 'category', 'unit', 'spec', 'drawing_no', 'status', 'remark',
      'mes_source_id', 'mes_category', 'mes_model', 'mes_source_type'),
+    # 删除 MES 来源字段之后、去掉物料类型与分类之前（当前契约的前一版）。
+    ('code', 'name', 'material_type', 'category', 'unit', 'spec', 'drawing_no', 'status', 'remark'),
 )
 
 
@@ -72,25 +74,15 @@ RECEIPT_VALUE_LENGTH = 500
 RECEIPT_HIDDEN_KEYS = frozenset({'request_id', 'mes_source_id', 'password', 'token', 'secret'})
 
 
-CATEGORY_KEY = 'category'
-
-
 def receipt_fields(data):
-    """把本次提交的受管字段整理成可展示的明细：脱敏、去空、限长；分类换成名称。"""
-    data = dict(data or {})
-    category = data.get(CATEGORY_KEY)
-    category_name = None
-    if category is not None:
-        category_name = MaterialCategory.objects.filter(pk=category).values_list('name', flat=True).first()
+    """把本次提交的受管字段整理成可展示的明细：脱敏、去空、限长。"""
     fields = {}
-    for name, value in data.items():
-        if name in RECEIPT_HIDDEN_KEYS or name == CATEGORY_KEY or len(fields) >= RECEIPT_FIELD_LIMIT:
+    for name, value in (data or {}).items():
+        if name in RECEIPT_HIDDEN_KEYS or len(fields) >= RECEIPT_FIELD_LIMIT:
             continue
         if isinstance(value, (list, tuple, dict)) or value is None or value == '':
             continue
         fields[name] = str(value)[:RECEIPT_VALUE_LENGTH]
-    if category_name:
-        fields[CATEGORY_KEY] = category_name[:RECEIPT_VALUE_LENGTH]
     return fields
 
 
@@ -125,20 +117,6 @@ def managed_fingerprint(config, obj, fields):
 def _apply_values(obj, data):
     changed = set()
     for name, value in data.items():
-        if name == 'category':
-            # 分类按主键接收，写入前换成模型实例；只接受已建立的分类。
-            if value is None:
-                obj.category_id = None
-                changed.add('category_id')
-                continue
-            categories = list(MaterialCategory.objects.filter(pk=value).values_list('pk', flat=True)[:1])
-            if not categories:
-                raise InboundError(400, 'invalid_reference', '找不到指定的产品分类。',
-                                   fields={'category': ['请核对分类 ID。']})
-            if obj.category_id != value:
-                obj.category_id = value
-                changed.add('category_id')
-            continue
         if name == 'dept_code':
             name = 'dept_id'
             if value is not None:
@@ -187,7 +165,11 @@ def accept(config, serializer, data):
     data = {name: getattr(value, 'pk', value) if not isinstance(value, bool) else value
             for name, value in data.items()}
     delivery_id = data.pop('request_id', None)
-    fields = tuple(name for name in serializer.fields if name != 'request_id')
+    # 受管字段固定取接口基础契约：参数字典只影响收发，不影响摘要口径。
+    fields = getattr(serializer, 'managed_fields', None) or tuple(
+        (field.source or name) for name, field in serializer.fields.items()
+        if (field.source or name) != 'request_id'
+    )
     model = serializer.Meta.model
     code = data['code']
     code_key = fingerprint(config, 'code:v1', code.lower())

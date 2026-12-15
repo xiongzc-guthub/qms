@@ -61,8 +61,8 @@ class ProductOwnershipMigrationTests(TransactionTestCase):
             HistoricalMaterial.objects.filter(pk=clean.pk).update(is_free_pass=True)  # Never a managed column.
 
             # seed 后历史行已带默认状态，请求里显式带上，保证与库内受管值一致。
-            clean_request = {'code': clean.code, 'name': clean.name, 'material_type': 'RAW', 'unit': '片',
-                             'status': clean.status}
+            # 产品契约已不含物料类型与分类，请求体只带当前允许的字段。
+            clean_request = {'code': clean.code, 'name': clean.name, 'unit': '片', 'status': clean.status}
             old_request = {**clean_request, 'mes_definition': clean.mes_definition, 'net_weight': clean.net_weight}
             for delivery, payload in [('valid-id', clean_request), (None, clean_request), ('retired-id', old_request)]:
                 payload_digest = fingerprint(config, 'payload:v1', payload)
@@ -91,11 +91,11 @@ class ProductOwnershipMigrationTests(TransactionTestCase):
         self.assertIsNotNone(updated_owner.fingerprint)
         # 迁移按当前受管字段集合重算摘要；只保留“已改变”这一事实核对。
         # MES 快照列删除后运行期只认收窄后的字段集合；0008 已把可解释的旧摘要重算到该集合。
-        from apps.integration.masterdata_serializers import ProductInput
-        current_fields = tuple(name for name in ProductInput().fields if name != 'request_id')
+        # 0008 写入的是它当时的产品字段集合；运行期首次入站会再识别为历史集合、重算到最新契约。
+        lean = import_module('apps.integration.migrations.0008_lean_contract_fingerprints')
         self.assertEqual(
             updated_owner.fingerprint,
-            managed_fingerprint(config, Material.objects.get(pk=clean.pk), current_fields),
+            managed_fingerprint(config, Material.objects.get(pk=clean.pk), lean.CURRENT_FIELDS['product']),
         )
         return clean.pk, clean_request, old_request, (local.code, legacy_only.code, 'CUTOVER-MISSING', local_unowned.code)
 
