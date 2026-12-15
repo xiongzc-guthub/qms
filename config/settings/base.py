@@ -119,6 +119,9 @@ SPECTACULAR_SETTINGS = {
 QMS_APP_VERSION = os.environ.get("QMS_APP_VERSION", "1.0.0")
 # 前端包版本，便于对照页面与后端是否同一次发布。
 QMS_FRONTEND_VERSION = os.environ.get("QMS_FRONTEND_VERSION", "1.0.0")
+# 环境标识：默认按 DEBUG 推断，部署时可显式指定（例如测试服务器设「测试」）。
+# 版本接口把它显示在顶栏版本弹窗里，避免测试环境误显示为「生产」。
+QMS_ENVIRONMENT = os.environ.get("QMS_ENVIRONMENT") or ("开发" if DEBUG else "生产")
 
 QMS_ACCOUNT_INITIAL_PASSWORD = os.environ.get("QMS_ACCOUNT_INITIAL_PASSWORD")
 

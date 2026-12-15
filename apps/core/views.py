@@ -74,7 +74,7 @@ class VersionSerializer(serializers.Serializer):
 def version_info():
     return {
         "version": settings.QMS_APP_VERSION,
-        "environment": "开发" if settings.DEBUG else "生产",
+        "environment": settings.QMS_ENVIRONMENT,
         "django": django.get_version(),
         "frontend": settings.QMS_FRONTEND_VERSION,
     }

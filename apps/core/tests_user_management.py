@@ -146,6 +146,14 @@ class UserManagementTests(APITestCase):
         self.assertEqual(set(data), {"version", "environment", "django", "frontend"})
         self.assertTrue(data["version"] and data["frontend"])
         self.assertIn(data["environment"], {"开发", "生产"})
+
+    @override_settings(QMS_ENVIRONMENT="测试")
+    def test_version_endpoint_honours_explicit_environment(self):
+        """显式设置 QMS_ENVIRONMENT 时，版本接口按它显示，而不是按 DEBUG 推断。"""
+        response = self.admin_client().get(self.auth + "version")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["data"]["environment"], "测试")
+
     def test_pre_migration_tokens_only_work_until_credentials_change(self):
         admin = self.admin_client()
         account = self.create_account(admin)
